@@ -11,7 +11,7 @@ refuses the join on a mismatch.
 
 **Current: `1`.**
 
-🔴 **This is NOT the app version.** `VERSION` / semver describes a *release*; `protocolVersion`
+🔴 **This is NOT the app version.** `VERSION.txt` / semver describes a *release*; `protocolVersion`
 describes the *wire contract*, and it moves only when an older build can no longer talk to a newer
 one — a removed or renamed event, a changed payload shape, a changed meaning. Most releases will not
 touch it. Bumping it is a deliberate, breaking act: **every Unity host build already in players'

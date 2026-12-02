@@ -4,7 +4,7 @@ One version number, stamped onto all three tiers from a single file, and visible
 
 ## The number
 
-`VERSION` at the repo root is the **only** place a version is authored. Semver,
+`VERSION.txt` at the repo root is the **only** place a version is authored. Semver,
 `MAJOR.MINOR.PATCH`:
 
 | Bump | When |
@@ -12,6 +12,27 @@ One version number, stamped onto all three tiers from a single file, and visible
 | **PATCH** | fixes and copy changes that cannot break an existing host build |
 | **MINOR** | new features; any protocol ADDITION (a new event, a new optional field) |
 | **MAJOR** | anything that makes an older host build fail against the live relay or web client — a removed or renamed event, a changed payload shape, a changed rule the two tiers must agree on |
+
+### The `.txt` is load-bearing
+
+🔴 **It must not be called plain `VERSION`.** It was, and that broke **every IL2CPP build**.
+Unity puts the project root on the C++ include path, so the Android NDK's libc++ headers doing
+`#include <version>` — the real C++20 header, pulled in by `<cstddef>`, `<limits>` and others —
+resolved to the version FILE, and clang tried to parse `1.1.0` as C++:
+
+```
+D:/GitHub/Salem-1692/version(1,1): error: expected unqualified-id
+    1 | 1.1.0
+```
+
+Windows filesystems are case-insensitive, so `VERSION` and `version` are the same file; the name
+alone was the entire collision. It never showed on the desktop build and surfaced the instant the
+first Android build ran, because **Android forces IL2CPP** while the desktop player does not.
+
+⛔ So: do not rename it back, and **do not add any extensionless file to the repo root**. The C++
+standard library owns a lot of short, extensionless names — `version`, `limits`, `string`, `array`,
+`memory`, `thread`, `ranges` — and any one of them would do exactly the same thing. A root file with
+an extension cannot collide.
 
 🔴 **The MAJOR rule is the one that matters here, and it is not theoretical.** Salem's three pieces
 update on *different schedules*:
@@ -84,8 +105,8 @@ sessions, never during one.
 
 `git tag` is what makes a build reproducible after the fact. A Steam build that someone reports a bug
 in is identifiable only if its version maps to a commit — `git checkout v1.0.0` has to give you the
-source that produced it. That is also why `VERSION` is committed rather than generated: the tag and
-the file agree, and both are in the history.
+source that produced it. That is also why `VERSION.txt` is committed rather than generated: the tag
+and the file agree, and both are in the history.
 
 ## The compatibility check (built)
 
@@ -93,7 +114,7 @@ A separate `protocolVersion` integer — currently **1** — travels with every 
 the HOST's at `create_room` and refuses any phone or mirror that disagrees, naming which side is
 behind. Full contract in [protocol.md](protocol.md) → *Protocol version*.
 
-**It is deliberately not the semver above.** `VERSION` describes a release; `protocolVersion`
+**It is deliberately not the semver above.** `VERSION.txt` describes a release; `protocolVersion`
 describes the wire, and moves only when an older build genuinely cannot talk to a newer one. Most
 releases will never touch it.
 

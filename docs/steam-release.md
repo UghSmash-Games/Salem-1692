@@ -126,7 +126,7 @@ when someone zips a build by hand instead.
 
 ## Version discipline
 
-The build's version comes from `VERSION` via `scripts/set-version.mjs`, shows bottom-right on the
+The build's version comes from `VERSION.txt` via `scripts/set-version.mjs`, shows bottom-right on the
 host screen, and should match the git tag:
 
 ```bash

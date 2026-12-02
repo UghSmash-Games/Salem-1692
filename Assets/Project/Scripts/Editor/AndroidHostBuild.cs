@@ -126,22 +126,19 @@ namespace Salem.EditorTools
             // not name the actual cause.
             if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Android, BuildTarget.Android))
             {
-                EditorUtility.DisplayDialog(
-                    "Android Build Support is not installed",
-                    "This Editor has no Android module, so it cannot build an APK.\n\n" +
-                    "Unity Hub ▸ Installs ▸ this version ▸ Add modules ▸ Android Build Support, " +
-                    "including the OpenJDK and Android SDK & NDK Tools sub-items.\n\n" +
-                    "Nothing has been changed.",
-                    "OK");
+                Fail("Android Build Support is not installed",
+                     "This Editor has no Android module, so it cannot build an APK.\n\n" +
+                     "Install it with:  unity install-modules --editor-version <ver> --module android " +
+                     "--child-modules\n(or Unity Hub ▸ Installs ▸ Add modules ▸ Android Build " +
+                     "Support, with the OpenJDK and Android SDK & NDK Tools sub-items).\n\n" +
+                     "Nothing has been changed.");
                 return;
             }
 
             if (!File.Exists(HostScene))
             {
-                EditorUtility.DisplayDialog(
-                    "Host scene missing",
-                    $"Expected the host scene at:\n{HostScene}\n\nNothing has been built.",
-                    "OK");
+                Fail("Host scene missing",
+                     $"Expected the host scene at:\n{HostScene}\n\nNothing has been built.");
                 return;
             }
 
@@ -184,10 +181,29 @@ namespace Salem.EditorTools
                     .Select(m => m.content)
                     .Take(5);
 
-                Debug.LogError(
-                    $"[AndroidHostBuild] Build {summary.result} with {summary.totalErrors} error(s).\n" +
-                    string.Join("\n", errors));
+                Fail($"Build {summary.result} with {summary.totalErrors} error(s)",
+                     string.Join("\n", errors));
             }
+        }
+
+        /// <summary>
+        /// Reports a failure in whichever way the caller can actually see.
+        ///
+        /// 🔴 THE BATCHMODE EXIT CODE IS THE POINT. The first version of this only called
+        /// <c>Debug.LogError</c>, and because Unity was launched with <c>-quit</c> the process still
+        /// exited **0** — so a build that failed with eight compiler errors and produced no APK
+        /// looked exactly like a success to anything reading the exit code, including CI. A failure
+        /// that reports itself as a pass is worse than a failure.
+        ///
+        /// <c>EditorUtility.DisplayDialog</c> is deliberately NOT used in batchmode: there is nobody
+        /// to click it, and a modal in a headless run is a hang rather than a message.
+        /// </summary>
+        private static void Fail(string title, string detail)
+        {
+            Debug.LogError($"[AndroidHostBuild] {title}\n{detail}");
+
+            if (Application.isBatchMode) EditorApplication.Exit(1);
+            else EditorUtility.DisplayDialog(title, detail, "OK");
         }
     }
 }
