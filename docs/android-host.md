@@ -68,6 +68,40 @@ Checked rather than assumed:
 
 ---
 
+## Compile-checking the Android code without an Android module
+
+An ordinary batchmode compile builds for the **active** platform, so it never looks inside
+`#if UNITY_ANDROID` — it proves the class exists and is empty, which is the right answer for the PC
+build and no answer at all for the Android one. That is a real gap: otherwise the Android branch is
+first compiled by the first person who has the module installed.
+
+It can be checked here. Unity keeps the exact compiler arguments it used, so the same compile can be
+re-run with the platform defines swapped:
+
+```powershell
+(Get-ChildItem "Library\Bee\artifacts\*.dag\Assembly-CSharp.rsp").FullName
+```
+
+Copy that response file; drop its `-out:` and `-refout:` lines, drop the `UNITY_STANDALONE*` and
+`UNITY_EDITOR*` defines, add `-define:UNITY_ANDROID` and a scratch `-out:`; then run Roslyn:
+
+```powershell
+& "D:\Program Files\Unity\Hub\Editor\6000.0.72f1\Editor\Data\NetCoreRuntime\dotnet.exe" "D:\Program Files\Unity\Hub\Editor\6000.0.72f1\Editor\Data\DotNetSdkRoslyn\csc.dll" "@<your-copy>.rsp"
+```
+
+**Verified 2026-12-01:** exit 0, with only the four warnings the project already had. The resulting
+assembly contains `UpdateSafeArea`, `CollectInsetTargets`, `UpdateBannerVisibility`, `BuildBanner`
+and the notice string — so the gated code really was the code compiled, which is the part a green
+exit code alone does not tell you.
+
+A bonus worth knowing: this turns on **every** `UNITY_ANDROID` branch in the project at once, so it
+is the cheapest way to check the lot after any Android-specific change.
+
+⚠ It is a COMPILE check and nothing more. It is not a real build configuration (the desktop defines
+are removed by hand, not by Unity), it links against desktop reference assemblies, and it proves
+nothing about behaviour on a device — the checklist at the end of this file is still the only thing
+that does.
+
 ## Building
 
 ### Manual Editor steps (must be done by hand, once)
