@@ -61,6 +61,25 @@ namespace Salem.Networking
         public bool IsConnected => socketClient != null && socketClient.IsConnected;
         public string RoomCode { get; private set; }
 
+        /// <summary>
+        /// 🔴 The host seat secret. Held in MEMORY ONLY and never exposed: no property, no log line,
+        /// no payload. See <see cref="RoomCreatedMsg.hostToken"/> for why the public room code
+        /// cannot serve this purpose.
+        ///
+        /// Not persisted, deliberately. Unity holds the whole game — tryals, hands, turn order,
+        /// phase — in memory, so a relaunched app has no board to resume with; a token that
+        /// outlived the process could only reconnect into a room it no longer understands.
+        /// </summary>
+        private string hostToken;
+
+        /// <summary>
+        /// True when this build holds a room it could reclaim after a socket drop. The lobby shows
+        /// the room code from <see cref="RoomCode"/>, which is public; this says nothing about the
+        /// token beyond whether one exists.
+        /// </summary>
+        public bool CanRejoinAsHost =>
+            !string.IsNullOrEmpty(RoomCode) && !string.IsNullOrEmpty(hostToken);
+
         // ΓöÇΓöÇΓöÇ Inbound Events (game systems subscribe to these) ΓöÇΓöÇΓöÇΓöÇ
 
         public event Action<string> OnRoomCreated;                    // room code
@@ -91,6 +110,16 @@ namespace Salem.Networking
         public event Action OnMirrorJoined;
         public event Action OnConnectedToServer;
         public event Action OnDisconnectedFromServer;
+
+        /// <summary>
+        /// The room came back on a new socket after a host drop, with the relay's current roster.
+        ///
+        /// ⚠ This fires INSTEAD of <see cref="OnConnectedToServer"/>, which is what asks for a
+        /// brand-new room. Firing both would have the host create a second room with a second code
+        /// while every phone still holds the first — the exact bug that made a reconnect useless
+        /// before the room was reservable.
+        /// </summary>
+        public event Action<HostRejoinedMsg> OnHostRejoined;
 
         // ΓöÇΓöÇΓöÇ Private State ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
@@ -161,6 +190,47 @@ namespace Salem.Networking
             DisconnectImmediate();
         }
 
+        /// <summary>
+        /// Came back from being backgrounded — re-establish the socket AT ONCE, and from a clean
+        /// slate.
+        ///
+        /// 🔴 Why resetting the counter matters. The backoff doubles each try and gives up after
+        /// <c>maxReconnectAttempts</c>; a host backgrounded for a minute burns several attempts
+        /// against a network that was never going to answer while the app was frozen, so it can
+        /// return with its budget spent and never reconnect at all. Those failures say nothing
+        /// about the network NOW, so they should not count against it.
+        ///
+        /// Not behind <c>#if UNITY_ANDROID</c> on purpose. Android is where it bites hardest —
+        /// Unity always pauses a backgrounded app there, whatever <c>runInBackground</c> says — but
+        /// a Windows host that sleeps or hibernates comes back to exactly the same dead socket, and
+        /// a platform fork in the reconnect path would mean the PC build ran code no Android test
+        /// ever covered, and vice versa.
+        /// </summary>
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused) return;
+            ResumeConnection("app resumed");
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused) return;
+            ResumeConnection("app focused");
+        }
+
+        private void ResumeConnection(string why)
+        {
+            if (socketClient != null && socketClient.IsConnected) return;
+
+            Debug.Log($"[NetworkManager] {why} with a dead socket — reconnecting now.");
+            reconnectAttempts = 0;
+            reconnecting = false;
+
+            // Straight to the attempt rather than arming the timer: the wait has already happened,
+            // in the form of however long the app was away.
+            AttemptReconnect();
+        }
+
         // ΓöÇΓöÇΓöÇ Public API ΓÇö Connection ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
         /// <summary>
@@ -180,9 +250,7 @@ namespace Salem.Networking
             socketClient.OnConnected += () =>
             {
                 Debug.Log("[NetworkManager] Connected to server.");
-                reconnectAttempts = 0;
-                reconnecting = false;
-                OnConnectedToServer?.Invoke();
+                AfterSocketConnected();
             };
 
             socketClient.OnDisconnected += (reason) =>
@@ -411,8 +479,21 @@ namespace Salem.Networking
             {
                 var msg = JsonUtility.FromJson<RoomCreatedMsg>(json);
                 RoomCode = msg.code;
-                Debug.Log($"[NetworkManager] Room created: {msg.code}");
+                // Kept, never printed. The code below is safe to log — it is on the television.
+                hostToken = msg.hostToken;
+                Debug.Log($"[NetworkManager] Room created: {msg.code}" +
+                          (string.IsNullOrEmpty(hostToken)
+                              ? " (relay sent no host token — a drop will END this game)"
+                              : ""));
                 OnRoomCreated?.Invoke(msg.code);
+            });
+
+            socketClient.On("host_rejoined", json =>
+            {
+                var msg = JsonUtility.FromJson<HostRejoinedMsg>(json);
+                int n = msg?.players?.Length ?? 0;
+                Debug.Log($"[NetworkManager] Room {msg?.code} reclaimed — {n} seat(s) in the roster.");
+                OnHostRejoined?.Invoke(msg);
             });
 
             socketClient.On("player_joined", json =>
@@ -502,7 +583,7 @@ namespace Salem.Networking
             socketClient.On("room_closed", json =>
             {
                 Debug.Log("[NetworkManager] Room closed by server.");
-                RoomCode = null;
+                ForgetRoom();
                 OnRoomClosed?.Invoke();
             });
 
@@ -515,10 +596,67 @@ namespace Salem.Networking
             socketClient.On("error_msg", json =>
             {
                 Debug.LogWarning($"[NetworkManager] Server error: {json}");
+
+                var err = JsonUtility.FromJson<ErrorMsg>(json);
+                switch (err?.code)
+                {
+                    // The room is gone for good — the grace window expired while this host was
+                    // away, so the relay reaped it and told the players. Forget it, or every
+                    // subsequent reconnect would keep trying to reclaim a room that no longer
+                    // exists and never ask for a new one.
+                    case "host_rejoin_failed":
+                        ForgetRoom();
+                        OnRoomClosed?.Invoke();
+                        break;
+
+                    // Another device reclaimed this room with the token. Stand down rather than
+                    // fight over it: two host sockets would both receive every per-player private
+                    // payload.
+                    case "host_taken":
+                        ForgetRoom();
+                        OnRoomClosed?.Invoke();
+                        break;
+                }
             });
         }
 
         // ΓöÇΓöÇΓöÇ Reconnection ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+
+        /// <summary>
+        /// The one place that decides what a live socket means. Shared by the first connect and
+        /// every reconnect, because the two used to differ only by a stale comment — and getting
+        /// this wrong is what made reconnecting pointless.
+        /// </summary>
+        private void AfterSocketConnected()
+        {
+            reconnectAttempts = 0;
+            reconnecting = false;
+
+            // Holding a room already? Reclaim THAT room. Asking for a new one would strand every
+            // phone and mirror on a code that no longer exists.
+            if (CanRejoinAsHost)
+            {
+                Debug.Log($"[NetworkManager] Reclaiming room {RoomCode} on the new socket.");
+                _ = socketClient.Emit("rejoin_host", JsonUtility.ToJson(new RejoinHostMsg
+                {
+                    code = RoomCode,
+                    token = hostToken,
+                }));
+                return;
+            }
+
+            OnConnectedToServer?.Invoke();
+        }
+
+        /// <summary>
+        /// Forget the room. Called when the relay says the room is gone for good, so the next
+        /// connect asks for a fresh one instead of reclaiming a room that no longer exists.
+        /// </summary>
+        private void ForgetRoom()
+        {
+            RoomCode = null;
+            hostToken = null;
+        }
 
         private void HandleDisconnect(string reason)
         {
@@ -556,13 +694,7 @@ namespace Salem.Networking
             socketClient.OnConnected += () =>
             {
                 Debug.Log("[NetworkManager] Reconnected to server.");
-                reconnectAttempts = 0;
-                reconnecting = false;
-                OnConnectedToServer?.Invoke();
-
-                // Note: after reconnect, the room/player state on the server is gone.
-                // Game systems listening to OnConnectedToServer should handle re-creation
-                // of the room if needed.
+                AfterSocketConnected();
             };
 
             socketClient.OnDisconnected += (r) =>

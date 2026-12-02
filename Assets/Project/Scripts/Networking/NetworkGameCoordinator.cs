@@ -179,6 +179,7 @@ namespace Salem.Networking
             nm.OnPlayerJoined += HandlePlayerJoined;
             nm.OnPlayerLeft += HandlePlayerLeft;
             nm.OnPlayerRejoined += HandlePlayerRejoined;
+            nm.OnHostRejoined += HandleHostRejoined;
 
             nm.ConnectToServer();
         }
@@ -192,6 +193,7 @@ namespace Salem.Networking
             nm.OnPlayerJoined -= HandlePlayerJoined;
             nm.OnPlayerLeft -= HandlePlayerLeft;
             nm.OnPlayerRejoined -= HandlePlayerRejoined;
+            nm.OnHostRejoined -= HandleHostRejoined;
         }
 
         // ─── Lobby ────────────────────────────────────────────────
@@ -206,6 +208,65 @@ namespace Salem.Networking
             RoomCode = code;
             Debug.Log($"[Coordinator] Room created: {code}");
             OnRoomCodeAssigned?.Invoke(code);
+        }
+
+        /// <summary>
+        /// The room came back after the HOST lost its socket — the game it holds was never
+        /// interrupted, only unreachable.
+        ///
+        /// The roster has to be reconciled rather than trusted-as-unchanged: every
+        /// <c>player_joined</c>, <c>player_left</c> and <c>player_rejoined</c> emitted while this
+        /// build had no socket went to a socket that no longer existed. So a seat may have dropped,
+        /// or come back, and this host would still be rendering whichever state it saw last.
+        ///
+        /// The RELAY is authoritative about connectivity (it owns the sockets); this host stays
+        /// authoritative about the GAME. Nothing here is taken as a cue to deal, seat or remove
+        /// anything mid-game — <see cref="HandlePlayerJoined"/> is called only for a lobby seat
+        /// that genuinely appeared while the host was away.
+        /// </summary>
+        private void HandleHostRejoined(HostRejoinedMsg msg)
+        {
+            RoomCode = msg?.code ?? RoomCode;
+            Debug.Log($"[Coordinator] Room {RoomCode} reclaimed after a host drop — reconciling.");
+
+            if (msg?.players != null)
+            {
+                foreach (var entry in msg.players)
+                {
+                    if (entry == null || string.IsNullOrEmpty(entry.playerId)) continue;
+
+                    var p = PlayerService.GetByNetworkId(entry.playerId);
+                    if (p == null)
+                    {
+                        // A seat the host never saw. Only meaningful in the LOBBY; mid-game a new
+                        // seat would have no tryals and would break the deal, so it is reported
+                        // rather than invented.
+                        if (!HasStarted && entry.connected)
+                            HandlePlayerJoined(entry.playerId, entry.displayName);
+                        else if (HasStarted)
+                            Debug.LogWarning($"[Coordinator] Roster names {entry.playerId}, which has no seat.");
+                        continue;
+                    }
+
+                    p.IsConnected = entry.connected;
+                }
+            }
+
+            OnRosterChanged?.Invoke();
+
+            // Re-send the board to everyone, and re-issue any prompt still open on a connected
+            // phone. A player's answer sent while the host had no socket was DROPPED by the relay
+            // (there was nowhere to forward it), so without this the game would sit waiting on an
+            // answer that was already given, until the phase timed out.
+            FindFirstObjectByType<NetworkStateBroadcaster>()?.BroadcastNow();
+
+            var nm = NetworkManager.Instance;
+            if (nm == null) return;
+            foreach (var p in PlayerService.All)
+            {
+                if (p != null && p.IsHuman && p.IsConnected && !string.IsNullOrEmpty(p.NetworkId))
+                    nm.ResendPendingPrompt(p.NetworkId);
+            }
         }
 
         private void HandlePlayerJoined(string playerId, string displayName)

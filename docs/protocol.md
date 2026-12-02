@@ -59,7 +59,17 @@ reviewer can see, and this number changes very rarely.
 
 ### `room_created`
 - **Direction:** server → host
-- **Payload:** `{ code: string }`
+- **Payload:** `{ code: string, hostToken: string }`
+- 🔴 **`hostToken` IS THE HOST'S AUTHORIZATION**, and it exists for exactly the reason the seat
+  token does. The room **code is public** — it is printed in large type on a television for players
+  to type in — so it can never be what proves a socket is the host. Without the token, anyone who
+  read the code off the screen (or off a photo of it) could claim the room on their own device and
+  drive the game. A 32-hex secret minted server-side, sent to that one socket, **never broadcast,
+  never given to a player or a mirror, never logged**. A player's seat token is **not** a host
+  token and will not reclaim a room.
+- The Unity host keeps it in memory only. ⚠ Persisting it would be useless as well as risky: Unity
+  holds the whole game — tryals, hands, turn order, phase — in memory, so a relaunched app has no
+  board to resume into.
 
 ### `join_room`
 - **Direction:** client → server
@@ -130,10 +140,62 @@ reviewer can see, and this number changes very rarely.
   `Player.IsConnected = false`, which drops that seat from the secret-phase wait set so a dropped
   phone cannot stall a phase to its timeout.
 
+### `rejoin_host`
+- **Direction:** client → server
+- **Sender role:** an un-joined socket (the reconnecting host has a NEW socket after any drop)
+- **Payload:** `{ code: string, token: string }`
+- **Response:** `host_rejoined` → host, or `error_msg` `{ code: "host_rejoin_failed" }`
+- **Side effect:** `host_reconnected` → all players + all mirrors
+- **Note:** Reclaims a RESERVED room. The host loses its socket for the same mundane reasons a
+  phone does, and on an Android host more often — a notification or the screen locking backgrounds
+  the app and Unity stops pumping the WebSocket.
+- ⚠ **This is the mirror image of `rejoin_room`, deliberately so.** Before it existed the relay
+  destroyed the room on host disconnect, which made the host the one participant that could not
+  survive losing its socket — even though it holds the entire game. A ten-second interruption ended
+  a game that was still perfectly intact in memory.
+- 🔴 **`token` is the authorization, not `code`.** See `room_created`.
+- **Failure is deliberately uninformative:** an unknown room and a bad token both return
+  `{ message: "Could not rejoin as host", code: "host_rejoin_failed" }`, so the event cannot be
+  used to probe which room codes are live. **Newest socket wins**, as for seats: a host socket the
+  relay has not yet noticed is dead gets `{ code: "host_taken" }` and must stand down, because two
+  host sockets would both receive every per-player private payload.
+
+### `host_rejoined`
+- **Direction:** server → host
+- **Payload:** `{ code: string, players: [{ playerId: string, displayName: string, connected: boolean }] }`
+- **Note:** Carries the **roster** because the host missed every `player_joined`, `player_left` and
+  `player_rejoined` emitted while it had no socket — those went to a socket that no longer existed.
+  Without it the host would keep rendering dropped seats as connected and would never re-send state
+  to a phone that rejoined during the gap. **Public fields only; carries no token** — the host has
+  never been given one, its own or a seat's.
+- The relay is authoritative about **connectivity**; the host stays authoritative about the
+  **game**. A roster entry is not a cue to deal, seat or remove anything mid-game.
+- On receiving it the host re-broadcasts the board and re-issues any prompt still open, because a
+  submit sent while it had no socket was **dropped** (there was nowhere to forward it).
+
+### `host_disconnected`
+- **Direction:** server → all players + all mirrors
+- **Payload:** _(none)_
+- **Trigger:** the host socket dropped and the room is now RESERVED
+- **Note:** Means **wait**, not over. Seats, tokens and room membership are all kept. Clients should
+  show a "waiting for the host" state and keep it until `host_reconnected` or `room_closed`.
+
+### `host_reconnected`
+- **Direction:** server → all players + all mirrors
+- **Payload:** _(none)_
+- **Trigger:** a successful `rejoin_host`. Clients drop the waiting state; the host re-broadcasts
+  the board immediately afterwards, so nothing needs to be re-requested.
+
 ### `room_closed`
 - **Direction:** server → all clients in room
 - **Payload:** _(none)_
-- **Trigger:** host disconnects
+- **Trigger:** the host did not come back within the grace window (`HOST_GRACE_MS`, **120s**), so
+  the room was reaped — or it was torn down explicitly.
+- ⚠ **No longer sent the instant the host's socket drops.** That is `host_disconnected` now. The
+  window cannot be infinite, though: a reserved room holds its 4-letter code out of circulation and
+  parks every phone on a waiting screen, so an abandoned game must be allowed to end. 120s is well
+  past any backgrounding and short of an app *restart* being plausible — and a relaunched host has
+  no game state to resume with, so returning is only useful while the process lived.
 
 ---
 
@@ -397,7 +459,11 @@ Players emit these events from their phone clients. The server validates the sen
 | `join_room` | ❌ | ✅ | ❌ |
 | `join_mirror` | ❌ | ❌ | ✅ |
 | `rejoin_room` | ❌ | ✅ (its own seat, with the token) | ❌ |
+| `rejoin_host` | ✅ (its own room, with the host token) | ❌ | ❌ |
 | `player_rejoined` | ✅ (server originates) | ❌ | ❌ |
+| `host_rejoined` | ✅ (server originates) | ❌ | ❌ |
+| `host_disconnected` | ❌ | ❌ | ❌ (server originates, TO players + mirrors) |
+| `host_reconnected` | ❌ | ❌ | ❌ (server originates, TO players + mirrors) |
 | `game_state_update` | ✅ (originates) | ❌ | ❌ |
 | `private_state` | ✅ (originates) | ❌ | ❌ |
 | `secret_phase_prompt` | ✅ (originates) | ❌ | ❌ |
@@ -430,6 +496,7 @@ These rules are enforced at the server dispatch layer:
 1. **`private_state`** is routed to exactly one player socket. It must never appear in any broadcast.
 2. **`secret_phase_prompt`** is unpacked per-player. Each player receives only their own `acting` flag. Mirrors and the host never receive this event.
 3. **`action_request`**, **`deck_rearrange_request`**, **`card_pick_request`**, **`confirm_request`**, **`target_request`**, and **`tryal_pick_request`** are each routed to exactly one player socket. The deck card list and the draft-pool hand list never appear in any broadcast.
-4. Mirrors receive only: `game_state_update`, `phase_resolve`, `public_reveal`, `game_event`, `elimination_result`, `game_over`, `room_closed`.
+4. Mirrors receive only: `game_state_update`, `phase_resolve`, `public_reveal`, `game_event`, `elimination_result`, `game_over`, `host_disconnected`, `host_reconnected`, `room_closed`. The two host-presence events carry **no payload at all**, which is what makes them safe to broadcast.
 5. The server attaches `playerId` to all player → host messages so Unity can identify the sender without trusting client-provided IDs.
 6. The seat **token** (`joined`, `rejoin_room`) never appears in a broadcast, never reaches the host or a mirror, and is never logged. It is the only thing standing between a reconnecting phone and someone else's `private_state`.
+7. The **host token** (`room_created`, `rejoin_host`) never appears in a broadcast, never reaches a player or a mirror, and is never logged. It is the only thing standing between a reconnecting host and anyone who can read the room code off the television. The two token namespaces are **separate**: a seat token will not reclaim a room, and the host is never given a seat's token — not even in the `host_rejoined` roster.

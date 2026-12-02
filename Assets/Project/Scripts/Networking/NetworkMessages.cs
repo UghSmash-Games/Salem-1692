@@ -18,6 +18,40 @@ namespace Salem.Networking
     public class RoomCreatedMsg
     {
         public string code;
+
+        /// <summary>
+        /// 🔴 The host seat secret, and the ONLY thing that lets this build reclaim its room after
+        /// the socket drops. Same argument as a player's seat token: the room CODE is public — it
+        /// is printed in large type on the television — so it can never be what proves a socket is
+        /// the host, or anyone who read it off the screen could seize the room.
+        ///
+        /// ⛔ Never log it, never put it in a broadcast, never render it. It is held in memory only:
+        /// persisting it would be pointless as well as risky, because Unity holds the whole game
+        /// state in memory too, so a relaunched app has nothing to resume with.
+        /// </summary>
+        public string hostToken;
+    }
+
+    /// <summary>
+    /// The room came back on this new socket. Carries the ROSTER because the host missed every
+    /// <c>player_joined</c> / <c>player_left</c> / <c>player_rejoined</c> emitted while it had no
+    /// socket — without it the host would keep rendering dropped seats as connected, and would
+    /// never re-send state to a phone that rejoined during the gap.
+    /// </summary>
+    [Serializable]
+    public class HostRejoinedMsg
+    {
+        public string code;
+        public HostRosterEntry[] players;
+    }
+
+    /// <summary>One seat as the relay currently sees it. Public facts only — never a token.</summary>
+    [Serializable]
+    public class HostRosterEntry
+    {
+        public string playerId;
+        public string displayName;
+        public bool connected;
     }
 
     [Serializable]
@@ -35,6 +69,28 @@ namespace Salem.Networking
     public class CreateRoomMsg
     {
         public int protocolVersion;
+    }
+
+    /// <summary>
+    /// Reclaim a reserved room on a new socket. The token is the authorization — see
+    /// <see cref="RoomCreatedMsg.hostToken"/> for why the public room code cannot be.
+    /// </summary>
+    [Serializable]
+    public class RejoinHostMsg
+    {
+        public string code;
+        public string token;
+    }
+
+    /// <summary>
+    /// A relay `error_msg`. Only <c>code</c> is read: it is a MACHINE code, and matching on the
+    /// prose would break the moment the wording changed.
+    /// </summary>
+    [Serializable]
+    public class ErrorMsg
+    {
+        public string message;
+        public string code;
     }
 
     [Serializable]

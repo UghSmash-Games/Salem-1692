@@ -338,6 +338,50 @@ became a stranger to a host that still held their tryals under the old id.
   The `secret_phase_prompt` batch is remembered **per entry, as single-entry batches** — replaying
   the whole batch would hand one phone every other player's `acting` flag.
 
+## Host Reconnection (built 2026-12-01, not yet live-fire tested)
+
+**The host used to be the ONE participant that could not survive losing its socket.** `removeSocket`
+deleted the room and kicked every phone and mirror with `room_closed` — so a ten-second interruption
+ended a game that was still entirely intact in the host's memory, where every tryal card, hand, turn
+order and phase actually lives. A phone gets a reserved seat and a token precisely because screen
+locks and wifi blips are NORMAL; the host is more exposed, not less, and on Android a notification or
+the screen locking backgrounds the app and Unity stops pumping the WebSocket.
+
+- **The relay RESERVES the room** (`hostSocketId = null`) and sends **`host_disconnected`** — meaning
+  *wait*, not *over*. Seats, tokens and room membership are all kept. `room_closed` now means the
+  room genuinely ended.
+- 🔴 **The HOST TOKEN is the authorization, not the room code.** The code is PUBLIC — printed in
+  large type on a television — so it can never prove a socket is the host, or anyone who read it off
+  the screen could seize the room and drive the game. Minted at `create_room`, sent to that one
+  socket, never broadcast, never given to a player or mirror, never logged. **A seat token is not a
+  host token**, and the host is never given a seat's token (not even in the `host_rejoined` roster) —
+  two separate namespaces, locked by tests.
+- **Not persisted, deliberately.** Unity holds the whole game in memory, so a relaunched app has no
+  board to resume into; a token outliving the process could only reconnect into a room it no longer
+  understands. `HOST_GRACE_MS` (120s) is set to match: past any backgrounding, short of a restart.
+- **`AfterSocketConnected` is the ONE place that decides what a live socket means**, shared by the
+  first connect and every reconnect. Holding a room → `rejoin_host`; otherwise → `OnConnectedToServer`
+  (which asks for a new room). ⚠ `OnHostRejoined` fires **instead of** `OnConnectedToServer` — firing
+  both would create a second room with a second code while every phone still holds the first, which
+  is exactly what made the old reconnect path pointless.
+- **`host_rejoined` carries the ROSTER** because the host missed every `player_joined` /
+  `player_left` / `player_rejoined` that fired while it had no socket. The relay is authoritative
+  about **connectivity**; the host stays authoritative about the **game** — a roster entry is never a
+  cue to deal, seat or remove anything mid-game.
+- **A submit sent during the gap is DROPPED** (`forwardToHost` bails on a null host socket), so
+  `HandleHostRejoined` re-broadcasts the board and re-issues every open prompt. Otherwise the game
+  waits on an answer that was already given, until the phase times out.
+- **`OnApplicationPause`/`OnApplicationFocus` reset the retry counter.** The backoff doubles and
+  gives up after 5 attempts, so a host backgrounded for a minute could return with its budget spent
+  and never reconnect. Those failures say nothing about the network *now*. ⚠ Deliberately **not**
+  behind `#if UNITY_ANDROID`: a Windows host that sleeps comes back to the same dead socket, and a
+  platform fork in the reconnect path means each build runs code the other's testing never covers.
+- **`protocolVersion` stays 1** — pure additions. An old host never sends `rejoin_host`; an old web
+  client ignores the new events (and simply shows nothing while the host is away).
+- ⚠ **Still only verified by tests + batchmode compile** (server 126). The web client does **not yet
+  render** a waiting state for `host_disconnected`/`host_reconnected`, so today a phone just sits
+  there during the gap. Needs a live drop test and the phone/mirror UI.
+
 ## Phase 5 — Town Hall Characters (TIER NOTE)
 
 All character abilities live in **Unity C# (authoritative game logic), NOT server JS** —
