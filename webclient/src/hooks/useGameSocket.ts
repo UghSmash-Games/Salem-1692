@@ -105,6 +105,15 @@ export function useGameSocket(): void {
     const onGameOver = (data: GameOverPayload) =>
       useGameStore.getState().applyGameOver(data);
 
+    // The HOST dropped its socket and the relay is holding the room. Emphatically NOT room_closed:
+    // the game, and this phone's seat, are both intact — only the host is briefly unreachable. The
+    // seat and its token are kept, so there is nothing to clear and nothing to re-join.
+    const onHostDisconnected = () => useGameStore.getState().setHostAway(true);
+
+    // The host is back. It re-broadcasts the board and re-issues any open prompt straight after
+    // this, so there is nothing to request — just stop saying it is away.
+    const onHostReconnected = () => useGameStore.getState().setHostAway(false);
+
     const onRoomClosed = () => {
       // The game is over as far as this phone is concerned — the seat can never be reclaimed.
       clearSeat();
@@ -148,6 +157,8 @@ export function useGameSocket(): void {
     socket.on(SERVER_TO_CLIENT.PUBLIC_REVEAL, onPublicReveal);
     socket.on(SERVER_TO_CLIENT.ELIMINATION_RESULT, onElimination);
     socket.on(SERVER_TO_CLIENT.GAME_OVER, onGameOver);
+    socket.on(SERVER_TO_CLIENT.HOST_DISCONNECTED, onHostDisconnected);
+    socket.on(SERVER_TO_CLIENT.HOST_RECONNECTED, onHostReconnected);
     socket.on(SERVER_TO_CLIENT.ROOM_CLOSED, onRoomClosed);
     socket.on(SERVER_TO_CLIENT.ERROR_MSG, onError);
 
@@ -170,6 +181,8 @@ export function useGameSocket(): void {
       socket.off(SERVER_TO_CLIENT.PUBLIC_REVEAL, onPublicReveal);
       socket.off(SERVER_TO_CLIENT.ELIMINATION_RESULT, onElimination);
       socket.off(SERVER_TO_CLIENT.GAME_OVER, onGameOver);
+      socket.off(SERVER_TO_CLIENT.HOST_DISCONNECTED, onHostDisconnected);
+      socket.off(SERVER_TO_CLIENT.HOST_RECONNECTED, onHostReconnected);
       socket.off(SERVER_TO_CLIENT.ROOM_CLOSED, onRoomClosed);
       socket.off(SERVER_TO_CLIENT.ERROR_MSG, onError);
     };

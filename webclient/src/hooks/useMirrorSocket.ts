@@ -37,6 +37,10 @@ export const MIRROR_ALLOWED_EVENTS: readonly string[] = [
   SERVER_TO_CLIENT.GAME_EVENT,
   SERVER_TO_CLIENT.ELIMINATION_RESULT,
   SERVER_TO_CLIENT.GAME_OVER,
+  // Both carry NO payload at all, which is what makes them safe on a mirror: they say the host
+  // is or is not reachable, and nothing whatever about the game.
+  SERVER_TO_CLIENT.HOST_DISCONNECTED,
+  SERVER_TO_CLIENT.HOST_RECONNECTED,
   SERVER_TO_CLIENT.ROOM_CLOSED,
   SERVER_TO_CLIENT.ERROR_MSG,
 ];
@@ -60,6 +64,10 @@ export function useMirrorSocket(): void {
       useGameStore.getState().applyEliminationResult(data);
     const onGameOver = (data: GameOverPayload) =>
       useGameStore.getState().applyGameOver(data);
+    // Held, not closed. The mirror keeps the board it is showing — wiping it would make a
+    // ten-second host blip look like the game ending, and the board is still accurate.
+    const onHostDisconnected = () => useGameStore.getState().setHostAway(true);
+    const onHostReconnected = () => useGameStore.getState().setHostAway(false);
     const onRoomClosed = () => useGameStore.getState().reset();
     const onError = (data: ErrorMsgPayload) =>
       useGameStore.getState().setJoinError(data?.message ?? 'Unknown error');
@@ -73,6 +81,8 @@ export function useMirrorSocket(): void {
     socket.on(SERVER_TO_CLIENT.GAME_EVENT, onGameEvent);
     socket.on(SERVER_TO_CLIENT.ELIMINATION_RESULT, onElimination);
     socket.on(SERVER_TO_CLIENT.GAME_OVER, onGameOver);
+    socket.on(SERVER_TO_CLIENT.HOST_DISCONNECTED, onHostDisconnected);
+    socket.on(SERVER_TO_CLIENT.HOST_RECONNECTED, onHostReconnected);
     socket.on(SERVER_TO_CLIENT.ROOM_CLOSED, onRoomClosed);
     socket.on(SERVER_TO_CLIENT.ERROR_MSG, onError);
 
@@ -88,6 +98,8 @@ export function useMirrorSocket(): void {
       socket.off(SERVER_TO_CLIENT.GAME_EVENT, onGameEvent);
       socket.off(SERVER_TO_CLIENT.ELIMINATION_RESULT, onElimination);
       socket.off(SERVER_TO_CLIENT.GAME_OVER, onGameOver);
+      socket.off(SERVER_TO_CLIENT.HOST_DISCONNECTED, onHostDisconnected);
+      socket.off(SERVER_TO_CLIENT.HOST_RECONNECTED, onHostReconnected);
       socket.off(SERVER_TO_CLIENT.ROOM_CLOSED, onRoomClosed);
       socket.off(SERVER_TO_CLIENT.ERROR_MSG, onError);
     };

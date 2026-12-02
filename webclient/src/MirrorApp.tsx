@@ -11,10 +11,19 @@ import { useMirrorSocket } from './hooks/useMirrorSocket';
 import { useGameStore } from './store/gameStore';
 import { MirrorJoinScreen } from './screens/MirrorJoinScreen';
 import { MirrorScreen } from './screens/MirrorScreen';
+import { HostAwayBanner } from './components/HostAwayBanner';
 
 export default function MirrorApp() {
   useMirrorSocket();
   const roomCode = useGameStore((s) => s.session.roomCode);
 
-  return roomCode ? <MirrorScreen /> : <MirrorJoinScreen />;
+  // The board behind the banner stays up, deliberately: it is still accurate, and the mirror's
+  // whole job is that the people at it see what the host room sees. Wiping it would make a
+  // ten-second blip look like the game ending.
+  return (
+    <>
+      {roomCode ? <MirrorScreen /> : <MirrorJoinScreen />}
+      <HostAwayBanner />
+    </>
+  );
 }

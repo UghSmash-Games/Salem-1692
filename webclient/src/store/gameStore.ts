@@ -40,6 +40,15 @@ export interface SessionSlice {
   displayName: string | null;
   /** Set when a join attempt fails (e.g. "Room not found"). */
   joinError: string | null;
+  /**
+   * The HOST lost its socket and the relay is holding the room open for it.
+   *
+   * Distinct from `connected`, which is about THIS device's socket, and distinct from the room
+   * being closed: the game is intact, this phone's seat is intact, and the only thing missing is
+   * the host. Without surfacing it a phone just freezes mid-game with no explanation, and a player
+   * reasonably concludes the app is broken.
+   */
+  hostAway: boolean;
 }
 
 export interface PrivateSlice {
@@ -175,6 +184,8 @@ interface GameStore {
 
   // ── Connection / session ──
   setConnected: (connected: boolean) => void;
+  /** The host's own socket dropped (true) or came back (false). See {@link SessionSlice.hostAway}. */
+  setHostAway: (hostAway: boolean) => void;
   beginJoin: (displayName: string) => void;
   onJoined: (playerId: string, roomCode: string) => void;
   onMirrorJoined: (roomCode: string) => void;
@@ -223,6 +234,7 @@ const initialSession: SessionSlice = {
   playerId: null,
   displayName: null,
   joinError: null,
+  hostAway: false,
 };
 
 const initialPrivate: PrivateSlice = {
@@ -264,6 +276,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   setConnected: (connected) =>
     set((s) => ({ session: { ...s.session, connected } })),
+
+  setHostAway: (hostAway) =>
+    set((s) => ({ session: { ...s.session, hostAway } })),
 
   beginJoin: (displayName) =>
     set((s) => ({ session: { ...s.session, displayName, joinError: null } })),

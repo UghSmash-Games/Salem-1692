@@ -19,6 +19,7 @@ import { SpectatorScreen } from './screens/SpectatorScreen';
 import { GameOverScreen } from './screens/GameOverScreen';
 import { PublicRevealToast } from './components/PublicRevealToast';
 import { RulesSheet } from './components/RulesSheet';
+import { HostAwayBanner } from './components/HostAwayBanner';
 
 function CurrentScreen() {
   const screen = useCurrentScreen();
@@ -57,6 +58,9 @@ export default function App() {
   return (
     <>
       <CurrentScreen />
+      {/* Mounted once beside the screen, not inside one: the host can drop during ANY screen,
+          including mid-prompt, and the player needs telling wherever they are. */}
+      <HostAwayBanner />
       <PublicRevealToast />
       {/* Always reachable, never a screen: it overlays whatever prompt is up and closes itself
           when the screen changes so it can't sit over a host-owned countdown. */}

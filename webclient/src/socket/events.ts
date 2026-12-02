@@ -26,6 +26,10 @@ export const SERVER_TO_CLIENT = {
   JOINED: 'joined',
   PLAYER_JOINED: 'player_joined',
   PLAYER_LEFT: 'player_left',
+  // The host lost its socket and the relay is HOLDING the room. Means wait, not over — seats and
+  // tokens are kept. `room_closed` is the one that means the game actually ended.
+  HOST_DISCONNECTED: 'host_disconnected',
+  HOST_RECONNECTED: 'host_reconnected',
   ROOM_CLOSED: 'room_closed',
   GAME_STATE_UPDATE: 'game_state_update',
   PRIVATE_STATE: 'private_state',

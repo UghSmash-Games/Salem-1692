@@ -230,3 +230,55 @@ describe('what comes back after a reconnect', () => {
     expect(useGameStore.getState().privateState.hand).toEqual(['Accusation']);
   });
 });
+
+describe('the HOST dropping, as the phone sees it', () => {
+  it('shows "waiting for the host" without touching the seat', () => {
+    // 🔴 The distinction the whole feature rests on. host_disconnected means the relay is HOLDING
+    // the room: the game is intact and so is this seat. Clearing the seat here — as room_closed
+    // legitimately does — would make the phone unable to come back to a game that never ended.
+    renderHook(() => useGameSocket());
+    fire('joined', SEAT);
+
+    fire('host_disconnected', {});
+
+    expect(useGameStore.getState().session.hostAway).toBe(true);
+    expect(loadSeat()).not.toBeNull();
+    expect(useGameStore.getState().session.playerId).toBe('p2');
+  });
+
+  it('clears the notice when the host comes back', () => {
+    renderHook(() => useGameSocket());
+    fire('joined', SEAT);
+    fire('host_disconnected', {});
+
+    fire('host_reconnected', {});
+
+    expect(useGameStore.getState().session.hostAway).toBe(false);
+    expect(loadSeat()).not.toBeNull();
+  });
+
+  it('does not re-send the seat on host_disconnected', () => {
+    // This phone's socket is fine — only the host's dropped. Replaying the seat would be a pointless
+    // round trip, and rejoin_room is for OUR reconnect, not someone else's.
+    renderHook(() => useGameSocket());
+    fire('joined', SEAT);
+    sent.length = 0;
+
+    fire('host_disconnected', {});
+
+    expect(sent).toHaveLength(0);
+  });
+
+  it('a room that is finally closed still forgets the seat', () => {
+    // The grace window expired, so the relay reaped the room. This IS the end, and it must not be
+    // softened into another "waiting" state.
+    renderHook(() => useGameSocket());
+    fire('joined', SEAT);
+    fire('host_disconnected', {});
+
+    fire('room_closed', {});
+
+    expect(loadSeat()).toBeNull();
+    expect(useGameStore.getState().session.hostAway).toBe(false);  // reset() clears it
+  });
+});
