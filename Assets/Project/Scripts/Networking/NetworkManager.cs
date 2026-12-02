@@ -149,6 +149,27 @@ namespace Salem.Networking
 
         private void Update()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            // Before the null guard: the whole point is to be usable while the socket is down.
+            DebugCheckDropKey();
+#endif
+
+            // ⚠ The reconnect timer runs OUTSIDE the null-client guard below, deliberately. It used
+            // to sit inside it, which meant any path that left `socketClient` null while a
+            // reconnect was pending stalled reconnection FOREVER — the timer simply never ticked
+            // again, and nothing said so. The live path happened not to hit it (a dead socket still
+            // leaves the SocketIOClient object in place), so it was a trap rather than a bug: the
+            // reconnect machinery depended on a detail of who nulls what, several call sites away.
+            if (reconnecting)
+            {
+                reconnectTimer -= Time.unscaledDeltaTime;
+                if (reconnectTimer <= 0f)
+                {
+                    AttemptReconnect();
+                    return;   // AttemptReconnect replaces socketClient; let the next frame use it
+                }
+            }
+
             if (socketClient == null) return;
 
             // Dispatch queued WebSocket messages on the main thread
@@ -162,16 +183,6 @@ namespace Salem.Networking
             {
                 Debug.LogWarning("[NetworkManager] Ping timeout ΓÇö connection may be stale. Reconnecting...");
                 HandleDisconnect("ping_timeout");
-            }
-
-            // Manage reconnect timer
-            if (reconnecting)
-            {
-                reconnectTimer -= Time.unscaledDeltaTime;
-                if (reconnectTimer <= 0f)
-                {
-                    AttemptReconnect();
-                }
             }
         }
 
@@ -217,6 +228,40 @@ namespace Salem.Networking
             if (!focused) return;
             ResumeConnection("app focused");
         }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        /// <summary>
+        /// ⚠ TEMP — DEBUG SCAFFOLDING. Kill the host's socket on purpose, to exercise the
+        /// reserve → reclaim path without waiting for a real network fault.
+        ///
+        /// It exists because the failure is genuinely hard to stage otherwise: with the relay, the
+        /// host and the phones all on one machine everything talks over loopback, so disabling the
+        /// network adapter changes nothing, and restarting the relay destroys the room instead of
+        /// reserving it — the opposite of the case under test.
+        ///
+        /// Faithful to a real drop rather than a shortcut: it tears the socket down and goes through
+        /// the ordinary <see cref="HandleDisconnect"/>, so the relay sees a normal socket close and
+        /// this build takes the same backoff → <see cref="AttemptReconnect"/> →
+        /// <see cref="AfterSocketConnected"/> → <c>rejoin_host</c> path it would take at 3am on
+        /// someone's bad wifi.
+        ///
+        /// Guarded so it cannot exist in a release build: a keystroke that kills the host's
+        /// connection is the last thing a shipped game needs. In the Editor, right-click the
+        /// NetworkManager component header in Play mode; in a Development Build, press F9.
+        /// </summary>
+        [ContextMenu("DEBUG — Drop the host socket")]
+        public void DebugForceSocketDrop()
+        {
+            Debug.LogWarning("[NetworkManager] DEBUG: dropping the host socket on purpose.");
+            DisconnectImmediate();
+            HandleDisconnect("debug_forced_drop");
+        }
+
+        private void DebugCheckDropKey()
+        {
+            if (Input.GetKeyDown(KeyCode.F9)) DebugForceSocketDrop();
+        }
+#endif
 
         private void ResumeConnection(string why)
         {
