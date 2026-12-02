@@ -17,6 +17,8 @@ const {
   createRoom,
   joinRoomAsPlayer,
   reclaimSeat,
+  reclaimHostSocket,
+  scheduleHostReap,
   joinRoomAsMirror,
   removeSocket,
   getRoom,
@@ -28,9 +30,15 @@ const { claimedProtocol, protocolMismatch } = require('./protocol');
 
 /**
  * Register all socket event handlers on the given Socket.io server.
+ *
  * @param {import('socket.io').Server} io
+ * @param {{ hostGraceMs?: number }} [options] - `hostGraceMs` is how long a host-less room is held
+ *   before it is destroyed. Injected rather than read from the environment so a test can use a few
+ *   milliseconds without module-cache tricks, and so the production default stays one named
+ *   constant in rooms.js.
  */
-function registerDispatch(io) {
+function registerDispatch(io, options = {}) {
+  const hostGraceMs = options.hostGraceMs;
   io.on('connection', (socket) => {
     // ─── Room Management ───────────────────────────────────────
 
@@ -43,7 +51,63 @@ function registerDispatch(io) {
       socket.role = 'host';
       socket.roomCode = code;
       socket.join(code);
-      socket.emit('room_created', { code });
+
+      const created = getRoom(code);
+      socket.emit('room_created', {
+        code,
+        // Host seat secret — this socket only. The room CODE is public (it is on the television),
+        // so the token is the only thing that can prove a returning socket is the same host.
+        hostToken: created ? created.hostToken : undefined,
+      });
+    });
+
+    // Host reclaims a RESERVED room on a new socket.
+    //
+    // The host loses its socket for the same mundane reasons a phone does, and on Android more
+    // often: a notification, an incoming call, or the screen locking backgrounds the app and Unity
+    // stops pumping the WebSocket. Before this the relay destroyed the room outright, so a
+    // ten-second interruption ended a game that was still entirely intact in the host's memory.
+    //
+    // 🔴 THE TOKEN IS THE AUTHORIZATION, checked inside reclaimHostSocket. The room code is PUBLIC
+    // — printed in large type on the TV for players to type in — so it can never be what proves a
+    // socket is the host. Without the secret, anyone who could read the code off the screen could
+    // seize the room and drive the game from their own device.
+    socket.on('rejoin_host', (data) => {
+      if (!data || !data.code || !data.token) return;
+
+      const result = reclaimHostSocket(data.code, data.token, socket.id);
+      if (!result) {
+        // One message for unknown room AND bad token: telling them apart would turn this into an
+        // oracle for probing which room codes are live.
+        socket.emit('error_msg', { message: 'Could not rejoin as host', code: 'host_rejoin_failed' });
+        return;
+      }
+
+      // Evict a host socket the server had not yet noticed was dead. One host socket per room,
+      // always — two would both receive every per-player private payload.
+      if (result.previousSocketId) {
+        const stale = io.sockets.sockets.get(result.previousSocketId);
+        if (stale) {
+          stale.role = null;
+          stale.roomCode = null;
+          stale.leave(data.code);
+          stale.emit('error_msg', {
+            message: 'Host taken over on another device',
+            code: 'host_taken',
+          });
+        }
+      }
+
+      socket.role = 'host';
+      socket.roomCode = data.code;
+      socket.join(data.code);
+
+      // The roster, because the host missed every player_joined / player_left / player_rejoined
+      // that fired while it had no socket. No tokens — the host has never been given one.
+      socket.emit('host_rejoined', { code: data.code, players: result.players });
+
+      // Let the phones and mirrors drop the "waiting for the host" state.
+      socket.to(data.code).emit('host_reconnected', {});
     });
 
     // Player (phone browser) joins a room
@@ -424,14 +488,25 @@ function registerDispatch(io) {
       const result = removeSocket(socket.id);
 
       if (result.type === 'host') {
-        // Host left — notify all remaining sockets that the room is closed
+        // The room is RESERVED, not closed. Phones and mirrors are told to wait, and keep their
+        // room membership and their seats — the game is still intact in the host's memory.
         for (const sid of result.allSocketIds) {
           const s = io.sockets.sockets.get(sid);
-          if (s) {
-            s.emit('room_closed', {});
-            s.leave(result.code);
-          }
+          if (s) s.emit('host_disconnected', {});
         }
+
+        // ...but not forever. If the host does not come back inside the grace window the room is
+        // destroyed and everyone is told it is over, which is the honest outcome for an abandoned
+        // game — far better than phones waiting on a host that is never returning.
+        scheduleHostReap(result.code, (code, socketIds) => {
+          for (const sid of socketIds) {
+            const s = io.sockets.sockets.get(sid);
+            if (s) {
+              s.emit('room_closed', {});
+              s.leave(code);
+            }
+          }
+        }, hostGraceMs);
       } else if (result.type === 'player' && result.code) {
         // Player left — notify the host
         const room = getRoom(result.code);

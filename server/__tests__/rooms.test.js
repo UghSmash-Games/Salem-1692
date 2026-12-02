@@ -6,6 +6,9 @@ const {
   joinRoomAsPlayer,
   joinRoomAsMirror,
   reclaimSeat,
+  reclaimHostSocket,
+  scheduleHostReap,
+  destroyRoom,
   removeSocket,
   getRoom,
   getPlayerByPlayerId,
@@ -49,7 +52,10 @@ describe('generateRoomCode', () => {
     // a closed room is legitimately available again — otherwise the 331,776-code space would leak
     // over a long-running server.
     const code = createRoom('host-a');
-    removeSocket('host-a');           // host leaving destroys the room
+    // destroyRoom, not removeSocket: a host DROP now only reserves the room (the game is still
+    // intact in the host's memory), so the code is not freed until the room is actually destroyed
+    // — either by the reap window expiring or by an explicit teardown.
+    destroyRoom(code);
     expect(getRoom(code)).toBeUndefined();
 
     // The freed code is now allowed to come back; nothing asserts that it WILL (it is random).
@@ -208,7 +214,12 @@ describe('removeSocket', () => {
     expect(result.allSocketIds).not.toContain(null);
   });
 
-  test('removing the host destroys the room and returns all socket IDs', () => {
+  test('removing the host RESERVES the room and returns all socket IDs', () => {
+    // ⚠ DELIBERATE BEHAVIOUR CHANGE. This used to assert the room was destroyed. That made the
+    // host the one participant that could not survive losing its socket, even though it holds the
+    // entire game — so a ten-second interruption (a notification on an Android host, a wifi blip)
+    // ended a game that was perfectly intact in memory. The room is now held for the host to
+    // reclaim with its token, exactly as a player's seat is.
     const code = createRoom('host-1');
     joinRoomAsPlayer(code, 'player-1', 'Alice');
     joinRoomAsMirror(code, 'mirror-1');
@@ -220,8 +231,12 @@ describe('removeSocket', () => {
     expect(result.allSocketIds).toContain('mirror-1');
     expect(result.allSocketIds).not.toContain('host-1');
 
-    // Room should be gone
-    expect(getRoom(code)).toBeUndefined();
+    // The room SURVIVES, host-less, with its seats intact.
+    const room = getRoom(code);
+    expect(room).toBeDefined();
+    expect(room.hostSocketId).toBeNull();
+    expect(room.hostConnected).toBe(false);
+    expect(room.players).toHaveLength(1);
   });
 
   test('removing a mirror removes it silently', () => {
@@ -316,5 +331,174 @@ describe('reclaimSeat — the token is the authorization', () => {
 
     const result = reclaimSeat(code, playerId, token, 'phone-1');
     expect(result.previousSocketId).toBeNull();
+  });
+});
+
+describe('reclaimHostSocket', () => {
+  test('a reserved room comes back on a new socket with the right token', () => {
+    const code = createRoom('host-old');
+    const token = getRoom(code).hostToken;
+    joinRoomAsPlayer(code, 'phone-1', 'Alice');
+
+    removeSocket('host-old');
+    expect(getRoom(code).hostConnected).toBe(false);
+
+    const result = reclaimHostSocket(code, token, 'host-new');
+    expect(result).not.toBeNull();
+    expect(getRoom(code).hostSocketId).toBe('host-new');
+    expect(getRoom(code).hostConnected).toBe(true);
+    expect(getRoom(code).hostLeftAt).toBeNull();
+  });
+
+  test('the ROOM CODE alone does not get you the room', () => {
+    // 🔴 The whole point of the host token. The code is printed in large type on a television, so
+    // anyone in the room — or anyone who saw a photo of it — knows it. If the code were sufficient,
+    // they could seize the room and drive the game.
+    const code = createRoom('host-old');
+    removeSocket('host-old');
+
+    expect(reclaimHostSocket(code, code, 'attacker')).toBeNull();
+    expect(reclaimHostSocket(code, '', 'attacker')).toBeNull();
+    expect(reclaimHostSocket(code, undefined, 'attacker')).toBeNull();
+    expect(reclaimHostSocket(code, 'f'.repeat(32), 'attacker')).toBeNull();
+
+    // Still reserved, still host-less — a failed attempt must not disturb the room.
+    expect(getRoom(code).hostSocketId).toBeNull();
+    expect(getRoom(code).hostConnected).toBe(false);
+  });
+
+  test('a player seat token is not a host token', () => {
+    // Different secrets for different authorities. A player holds a token for their own seat; it
+    // must not promote them to host of the room.
+    const code = createRoom('host-old');
+    const seat = joinRoomAsPlayer(code, 'phone-1', 'Alice');
+    removeSocket('host-old');
+
+    expect(reclaimHostSocket(code, seat.token, 'phone-1')).toBeNull();
+  });
+
+  test('an unknown room and a bad token are indistinguishable', () => {
+    // Both return plain null, so the caller emits one message for both and the event cannot be
+    // used to probe which room codes are live.
+    const code = createRoom('host-old');
+    removeSocket('host-old');
+
+    expect(reclaimHostSocket('ZZZZ', 'anything', 's')).toBeNull();
+    expect(reclaimHostSocket(code, 'wrong-token-value', 's')).toBeNull();
+  });
+
+  test('the roster comes back with it, including who dropped', () => {
+    // The host missed every player_joined / player_left / player_rejoined while it had no socket,
+    // so without this it would keep rendering a dropped seat as connected.
+    const code = createRoom('host-old');
+    const token = getRoom(code).hostToken;
+    joinRoomAsPlayer(code, 'phone-1', 'Alice');
+    joinRoomAsPlayer(code, 'phone-2', 'Bob');
+    removeSocket('phone-2');          // Bob drops while the host is still live
+    removeSocket('host-old');
+
+    const result = reclaimHostSocket(code, token, 'host-new');
+    expect(result.players).toEqual([
+      { playerId: 'p0', displayName: 'Alice', connected: true },
+      { playerId: 'p1', displayName: 'Bob', connected: false },
+    ]);
+  });
+
+  test('the roster carries no tokens', () => {
+    // The host has never been given a seat token and must not learn one here: it would be able to
+    // impersonate a seat, and the host is the one component players cannot inspect.
+    const code = createRoom('host-old');
+    const token = getRoom(code).hostToken;
+    joinRoomAsPlayer(code, 'phone-1', 'Alice');
+    removeSocket('host-old');
+
+    const result = reclaimHostSocket(code, token, 'host-new');
+    const serialized = JSON.stringify(result.players);
+    expect(serialized).not.toContain('token');
+    for (const p of result.players) expect(Object.keys(p).sort()).toEqual(['connected', 'displayName', 'playerId']);
+  });
+
+  test('newest host socket wins, and the stale one is named for eviction', () => {
+    const code = createRoom('host-a');
+    const token = getRoom(code).hostToken;
+
+    // No disconnect at all — a second socket claims a room whose host the server still thinks lives.
+    const result = reclaimHostSocket(code, token, 'host-b');
+    expect(result.previousSocketId).toBe('host-a');
+    expect(getRoom(code).hostSocketId).toBe('host-b');
+  });
+
+  test('reclaiming on the SAME socket evicts nobody', () => {
+    const code = createRoom('host-a');
+    const token = getRoom(code).hostToken;
+
+    const result = reclaimHostSocket(code, token, 'host-a');
+    expect(result.previousSocketId).toBeNull();
+  });
+
+  test('the token survives a reclaim, so a second drop can also come back', () => {
+    // A rotating token would strand the host on its SECOND interruption, which is not rarer than
+    // the first.
+    const code = createRoom('host-a');
+    const token = getRoom(code).hostToken;
+
+    removeSocket('host-a');
+    expect(reclaimHostSocket(code, token, 'host-b')).not.toBeNull();
+    removeSocket('host-b');
+    expect(reclaimHostSocket(code, token, 'host-c')).not.toBeNull();
+  });
+});
+
+describe('scheduleHostReap', () => {
+  test('destroys a still-host-less room when the window expires', () => {
+    const code = createRoom('host-1');
+    joinRoomAsPlayer(code, 'phone-1', 'Alice');
+    joinRoomAsMirror(code, 'mirror-1');
+    removeSocket('host-1');
+
+    const onReap = jest.fn();
+    scheduleHostReap(code, onReap, 5);
+
+    return new Promise(resolve => setTimeout(resolve, 25)).then(() => {
+      expect(onReap).toHaveBeenCalledTimes(1);
+      const [reapedCode, socketIds] = onReap.mock.calls[0];
+      expect(reapedCode).toBe(code);
+      expect(socketIds).toContain('phone-1');
+      expect(socketIds).toContain('mirror-1');
+      expect(getRoom(code)).toBeUndefined();
+    });
+  });
+
+  test('a host that comes back in time keeps its room', () => {
+    const code = createRoom('host-1');
+    const token = getRoom(code).hostToken;
+    removeSocket('host-1');
+
+    const onReap = jest.fn();
+    scheduleHostReap(code, onReap, 50);
+    reclaimHostSocket(code, token, 'host-2');
+
+    return new Promise(resolve => setTimeout(resolve, 80)).then(() => {
+      expect(onReap).not.toHaveBeenCalled();
+      expect(getRoom(code)).toBeDefined();
+      expect(getRoom(code).hostSocketId).toBe('host-2');
+    });
+  });
+
+  test('a second drop re-arms the window rather than reaping on the first timer', () => {
+    // The guard inside the timer: it fires against a room that may have been reclaimed and dropped
+    // again since, and must only reap while the room is genuinely host-less.
+    const code = createRoom('host-1');
+    const token = getRoom(code).hostToken;
+    removeSocket('host-1');
+
+    const first = jest.fn();
+    scheduleHostReap(code, first, 20);
+    reclaimHostSocket(code, token, 'host-2');   // back inside the first window
+
+    return new Promise(resolve => setTimeout(resolve, 40)).then(() => {
+      expect(first).not.toHaveBeenCalled();
+      expect(getRoom(code)).toBeDefined();
+    });
   });
 });

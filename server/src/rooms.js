@@ -24,7 +24,10 @@ const rooms = new Map();
 /**
  * @typedef {Object} Room
  * @property {string}        code
- * @property {string}        hostSocketId
+ * @property {string|null}   hostSocketId  - null while the ROOM is reserved (host disconnected)
+ * @property {string}        hostToken     - host seat secret; the ONLY thing that authorizes rejoin_host
+ * @property {boolean}       hostConnected
+ * @property {number|null}   hostLeftAt    - Date.now() when the host socket dropped
  * @property {PlayerEntry[]} players
  * @property {string[]}      mirrors       - socket IDs only
  * @property {number}        protocolVersion - the HOST's wire version; joiners are compared to it
@@ -33,6 +36,21 @@ const rooms = new Map();
  */
 
 const crypto = require('crypto');
+
+/**
+ * How long a room survives with no host before it is destroyed for good.
+ *
+ * It cannot be forever: a reserved room holds its 4-letter code out of circulation and pins every
+ * phone on a "waiting for the host" screen, so an abandoned game would strand its players rather
+ * than telling them it is over. It cannot be short either — the window exists precisely because an
+ * Android host gets backgrounded by a phone call or a screen lock, which is tens of seconds.
+ *
+ * ⚠ Coming back is only useful while the HOST PROCESS LIVED. Unity holds the entire game state in
+ * memory, so an app that was killed and relaunched has nothing to resume with — it would reconnect
+ * into a room whose board it no longer knows. Two minutes is well past any backgrounding and well
+ * short of an app restart being plausible.
+ */
+const HOST_GRACE_MS = 120000;
 
 // Characters used for room codes (no ambiguous letters like O/0, I/1)
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -63,6 +81,15 @@ function createRoom(hostSocketId, protocolVersion = 1) {
   rooms.set(code, {
     code,
     hostSocketId,
+    // 🔴 The HOST seat secret, and the same argument as the player token: the room CODE is public —
+    // it is printed in large type on a television — so it can never be what proves you are the
+    // host. Without this, anyone who read the code off the TV could claim the room on their own
+    // device and start driving the game. Sent to the host socket alone in `room_created`, never
+    // broadcast, never given to a player or a mirror, never logged.
+    hostToken: crypto.randomBytes(16).toString('hex'),
+    hostConnected: true,
+    hostLeftAt: null,
+    reapTimer: null,
     // The host is the REFERENCE every joiner is checked against — it is the build that cannot be
     // updated from here, so the room speaks whatever it speaks and clients must match.
     protocolVersion,
@@ -130,6 +157,106 @@ function reclaimSeat(code, playerId, token, socketId) {
 }
 
 /**
+ * Reclaim a reserved ROOM on a NEW host socket.
+ *
+ * The host mirror-image of {@link reclaimSeat}, and deliberately the same shape: the token is the
+ * authorization, failures are indistinguishable, and the newest socket wins.
+ *
+ * Returns the roster as well, because the host missed everything that happened while it was away —
+ * `player_joined`, `player_left` and `player_rejoined` were all emitted at a socket that no longer
+ * existed. Without the roster the host would keep rendering seats as connected that have since
+ * dropped, and would never re-send state to a phone that rejoined during the gap.
+ *
+ * @param {string} code
+ * @param {string} token
+ * @param {string} socketId  - the new host socket
+ * @returns {{ previousSocketId: string|null, players: {playerId: string, displayName: string, connected: boolean}[] }|null}
+ */
+function reclaimHostSocket(code, token, socketId) {
+  const room = rooms.get(code);
+  if (!room) return null;
+
+  // Constant-time compare, as for a seat token: a timing difference would leak how much of a
+  // guessed token was correct.
+  const a = Buffer.from(String(token || ''), 'utf8');
+  const b = Buffer.from(room.hostToken, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  // Newest socket wins, matching the seat rule. A host socket the server has not yet noticed is
+  // dead would otherwise keep receiving the private per-player payloads.
+  const previousSocketId =
+    room.hostSocketId && room.hostSocketId !== socketId ? room.hostSocketId : null;
+
+  cancelHostReap(room);
+  room.hostSocketId = socketId;
+  room.hostConnected = true;
+  room.hostLeftAt = null;
+
+  return {
+    previousSocketId,
+    // Public facts only — exactly what `player_joined` already tells the host.
+    players: room.players.map(p => ({
+      playerId: p.playerId,
+      displayName: p.displayName,
+      connected: !!p.connected,
+    })),
+  };
+}
+
+/**
+ * Arrange for a host-less room to be destroyed once the grace window expires.
+ *
+ * @param {string} code
+ * @param {(code: string, socketIds: string[]) => void} onReap - called with the sockets to notify
+ * @param {number} [graceMs]
+ */
+function scheduleHostReap(code, onReap, graceMs = HOST_GRACE_MS) {
+  const room = rooms.get(code);
+  if (!room) return;
+
+  cancelHostReap(room);
+  const timer = setTimeout(() => {
+    const current = rooms.get(code);
+    // The host may have come back and dropped again, scheduling a fresh timer; only reap while the
+    // room is still host-less.
+    if (!current || current.hostConnected) return;
+    const socketIds = destroyRoom(code);
+    onReap(code, socketIds);
+  }, graceMs);
+
+  // Do not hold the process open for a timer that is only a cleanup — it also makes the test
+  // runner exit instead of waiting out two minutes of grace window.
+  if (typeof timer.unref === 'function') timer.unref();
+  room.reapTimer = timer;
+}
+
+/** Stop a pending reap (the host came back, or the room is being destroyed now). */
+function cancelHostReap(room) {
+  if (room && room.reapTimer) {
+    clearTimeout(room.reapTimer);
+    room.reapTimer = null;
+  }
+}
+
+/**
+ * Destroy a room immediately and return the sockets that were in it.
+ * @param {string} code
+ * @returns {string[]} player + mirror socket IDs that need telling
+ */
+function destroyRoom(code) {
+  const room = rooms.get(code);
+  if (!room) return [];
+
+  cancelHostReap(room);
+  const socketIds = [
+    ...room.players.filter(p => p.socketId).map(p => p.socketId),
+    ...room.mirrors,
+  ];
+  rooms.delete(code);
+  return socketIds;
+}
+
+/**
  * Add a mirror display to an existing room.
  * @param {string} code      - Room code
  * @param {string} socketId  - Mirror's socket ID
@@ -150,13 +277,26 @@ function joinRoomAsMirror(code, socketId) {
  */
 function removeSocket(socketId) {
   for (const [code, room] of rooms) {
-    // Host disconnect — destroy entire room
+    // Host disconnect — RESERVE the room, the same way a player disconnect reserves a seat.
+    //
+    // ⚠ This used to `rooms.delete(code)` and kick every phone and mirror with `room_closed`, which
+    // made the host the one participant who could not survive losing its socket. That is backwards:
+    // the host holds the ENTIRE game — every tryal card, every hand, the turn order, the phase — so
+    // its socket dropping for ten seconds destroyed a game that was still perfectly intact in
+    // memory. On Android it is not even an edge case: a notification or a screen lock backgrounds
+    // the app and Unity stops pumping the socket.
+    //
+    // The room now survives with `hostSocketId` null until the host returns with its token, or the
+    // grace window expires and the caller reaps it. Players and mirrors are told to WAIT rather
+    // than that the room is gone.
     if (room.hostSocketId === socketId) {
+      room.hostSocketId = null;
+      room.hostConnected = false;
+      room.hostLeftAt = Date.now();
       const allSocketIds = [
         ...room.players.filter(p => p.socketId).map(p => p.socketId),
         ...room.mirrors,
       ];
-      rooms.delete(code);
       return { type: 'host', code, playerId: null, allSocketIds };
     }
 
@@ -217,7 +357,8 @@ function getAllSocketIds(code) {
   const room = rooms.get(code);
   if (!room) return [];
   return [
-    room.hostSocketId,
+    // A RESERVED room has no host socket, for the same reason a reserved seat has none.
+    ...(room.hostSocketId ? [room.hostSocketId] : []),
     // Reserved seats have no socket — skip them rather than emitting to null.
     ...room.players.filter(p => p.socketId).map(p => p.socketId),
     ...room.mirrors,
@@ -248,16 +389,23 @@ function getMirrors(code) {
 
 /**
  * Clear all rooms (for testing).
+ *
+ * Cancels pending reap timers too — a leaked timer would fire against a later test's room.
  */
 function clearAll() {
+  for (const room of rooms.values()) cancelHostReap(room);
   rooms.clear();
 }
 
 module.exports = {
+  HOST_GRACE_MS,
   generateRoomCode,
   createRoom,
   joinRoomAsPlayer,
   reclaimSeat,
+  reclaimHostSocket,
+  scheduleHostReap,
+  destroyRoom,
   joinRoomAsMirror,
   removeSocket,
   getRoom,

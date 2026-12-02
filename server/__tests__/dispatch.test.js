@@ -858,7 +858,12 @@ describe('privacy isolation', () => {
 // ─── Room Cleanup ──────────────────────────────────────────────
 
 describe('room cleanup', () => {
-  test('host disconnect sends room_closed to all clients', async () => {
+  test('host disconnect tells clients to WAIT, not that the room is closed', async () => {
+    // ⚠ DELIBERATE BEHAVIOUR CHANGE. This test used to assert `room_closed` on host disconnect.
+    // That made a dropped host socket fatal to a game still wholly intact in the host's memory —
+    // and on an Android host a notification or a screen lock drops the socket routinely. The room
+    // is now reserved and everyone is told to wait; `room_closed` is reserved for the room actually
+    // ending (see the reap test below).
     const host = trackClient(createClient());
     await waitForConnect(host);
     host.emit('create_room');
@@ -874,13 +879,144 @@ describe('room cleanup', () => {
     mirror.emit('join_mirror', { code });
     await waitFor(mirror, 'joined');
 
-    const playerClosed = waitFor(player, 'room_closed');
-    const mirrorClosed = waitFor(mirror, 'room_closed');
+    const playerWaiting = waitFor(player, 'host_disconnected');
+    const mirrorWaiting = waitFor(mirror, 'host_disconnected');
+    const notClosed = expectNoEvent(player, 'room_closed');
 
     host.disconnect();
 
-    await playerClosed;
-    await mirrorClosed;
+    await playerWaiting;
+    await mirrorWaiting;
+    await notClosed;
+  });
+
+  test('room_created hands the host a token, and only the host', async () => {
+    const host = trackClient(createClient());
+    await waitForConnect(host);
+    host.emit('create_room');
+    const created = await waitFor(host, 'room_created');
+
+    expect(created.hostToken).toMatch(/^[0-9a-f]{32}$/);
+
+    // 🔴 It must not reach a player or a mirror. The room code is public; the token is what
+    // separates the host from everyone who can read the code off the television.
+    const player = trackClient(createClient());
+    await waitForConnect(player);
+    player.emit('join_room', { code: created.code, displayName: 'Alice' });
+    const joined = await waitFor(player, 'joined');
+    expect(JSON.stringify(joined)).not.toContain(created.hostToken);
+    expect(joined.hostToken).toBeUndefined();
+
+    const mirror = trackClient(createClient());
+    await waitForConnect(mirror);
+    mirror.emit('join_mirror', { code: created.code });
+    const mirrorJoined = await waitFor(mirror, 'joined');
+    expect(JSON.stringify(mirrorJoined)).not.toContain(created.hostToken);
+  });
+
+  test('host rejoins with its token and the game carries on', async () => {
+    const host = trackClient(createClient());
+    await waitForConnect(host);
+    host.emit('create_room');
+    const { code, hostToken } = await waitFor(host, 'room_created');
+
+    const player = trackClient(createClient());
+    await waitForConnect(player);
+    player.emit('join_room', { code, displayName: 'Alice' });
+    await waitFor(player, 'joined');
+
+    const waiting = waitFor(player, 'host_disconnected');
+    host.disconnect();
+    await waiting;
+
+    // A NEW socket, as it always is after a drop — socket.io reconnects with a fresh id.
+    const host2 = trackClient(createClient());
+    await waitForConnect(host2);
+    const back = waitFor(player, 'host_reconnected');
+    host2.emit('rejoin_host', { code, token: hostToken });
+
+    const rejoined = await waitFor(host2, 'host_rejoined');
+    expect(rejoined.code).toBe(code);
+    expect(rejoined.players).toEqual([
+      { playerId: 'p0', displayName: 'Alice', connected: true },
+    ]);
+    await back;
+
+    // And the room works again: a player action reaches the NEW host socket.
+    const forwarded = waitFor(host2, 'player_action');
+    player.emit('player_action', { card: 'Accusation', targetPlayerId: 'p0' });
+    const action = await forwarded;
+    expect(action.playerId).toBe('p0');
+  });
+
+  test('a wrong host token is refused and the room stays reserved', async () => {
+    const host = trackClient(createClient());
+    await waitForConnect(host);
+    host.emit('create_room');
+    const { code, hostToken } = await waitFor(host, 'room_created');
+
+    const player = trackClient(createClient());
+    await waitForConnect(player);
+    player.emit('join_room', { code, displayName: 'Alice' });
+    await waitFor(player, 'joined');
+
+    const waiting = waitFor(player, 'host_disconnected');
+    host.disconnect();
+    await waiting;
+
+    // Someone who read the code off the TV tries to seize the room.
+    const attacker = trackClient(createClient());
+    await waitForConnect(attacker);
+    attacker.emit('rejoin_host', { code, token: 'f'.repeat(32) });
+    const err = await waitFor(attacker, 'error_msg');
+    expect(err.code).toBe('host_rejoin_failed');
+
+    // The attacker got no host role: a host-only broadcast from it must not reach the player.
+    const noLeak = expectNoEvent(player, 'game_state_update');
+    attacker.emit('game_state_update', { seized: true });
+    await noLeak;
+
+    // And the real host can still come back.
+    const realHost = trackClient(createClient());
+    await waitForConnect(realHost);
+    realHost.emit('rejoin_host', { code, token: hostToken });
+    await waitFor(realHost, 'host_rejoined');
+  });
+
+  test('a room with no host coming back is reaped, and THEN clients are closed', async () => {
+    // Needs its own server so the grace window can be milliseconds instead of two minutes.
+    const { createServer } = require('http');
+    const { Server } = require('socket.io');
+    const localHttp = createServer();
+    const localIo = new Server(localHttp);
+    registerDispatch(localIo, { hostGraceMs: 30 });
+    await new Promise(resolve => localHttp.listen(0, resolve));
+    const localPort = localHttp.address().port;
+
+    const mk = () => trackClient(Client(`http://localhost:${localPort}`, {
+      transports: ['websocket'], forceNew: true,
+    }));
+
+    try {
+      const host = mk();
+      await waitForConnect(host);
+      host.emit('create_room');
+      const { code } = await waitFor(host, 'room_created');
+
+      const player = mk();
+      await waitForConnect(player);
+      player.emit('join_room', { code, displayName: 'Alice' });
+      await waitFor(player, 'joined');
+
+      const waiting = waitFor(player, 'host_disconnected');
+      const closed = waitFor(player, 'room_closed');
+      host.disconnect();
+
+      await waiting;    // first: wait for the host
+      await closed;     // then, the window having expired: it is over
+    } finally {
+      await new Promise(resolve => localIo.close(resolve));
+    }
   });
 
   test('player disconnect notifies host with player_left', async () => {
