@@ -136,3 +136,18 @@ It does **not** cover the case the feature was actually built for — an **Andro
 by a notification or a screen lock, where the OS freezes Unity's game loop rather than merely killing
 a socket. `OnApplicationPause` is the path that handles that, and it cannot be exercised on Windows.
 That stays open until there is an Android build.
+
+---
+
+## Result — 2026-12-01: PASSED
+
+All six cases passed against a local relay, a Unity Editor host and browser phones. **The room code
+stayed the same across every reclaim.**
+
+Also run: a 12-assertion smoke test against the live relay process over real sockets (host token
+shape, no leak to a player, code-as-token refused, seat-token-as-host-token refused, same room code,
+roster correctness, no seat token in the roster, and a player action reaching the reclaimed host).
+
+Still open, and deliberately out of reach here: an **Android** host frozen by the OS. That is the
+`OnApplicationPause` path and the reason the feature exists; it cannot be exercised on Windows.
+Re-run case 2 and case 3 on a device once there is an Android build.

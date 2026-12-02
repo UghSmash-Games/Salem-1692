@@ -378,11 +378,17 @@ the screen locking backgrounds the app and Unity stops pumping the WebSocket.
   platform fork in the reconnect path means each build runs code the other's testing never covers.
 - **`protocolVersion` stays 1** — pure additions. An old host never sends `rejoin_host`; an old web
   client ignores the new events (and simply shows nothing while the host is away).
-- ⚠ **Verified by tests + a clean batchmode compile only** (server 126, webclient 242, tsc clean).
-  The phone and mirror waiting state IS built (`HostAwayBanner` + `session.hostAway`), and a test
-  locks the one distinction that matters: `host_disconnected` must NOT clear the stored seat the way
-  `room_closed` does, or a phone could not return to a game that never ended. What remains is a LIVE
-  drop test against a real Unity host — background the host mid-game and watch a phone recover.
+- **LIVE-VERIFIED 2026-12-01** against a local relay + Unity Editor host + browser phones: all six
+  cases in `docs/host-reconnect-playtest.md` passed, including a mid-game drop, a drop with a prompt
+  open (answer lost during the gap, prompt re-issued on return), a phone reloading WHILE the host was
+  away, the 120s reap, and the room code being refused as a host token. 🔴 **The room code stayed the
+  same across every reclaim** — the check that matters most, because the original bug (host silently
+  creating a SECOND room) looks like success from the host screen.
+- Also covered by tests (server 126, webclient 242, tsc clean, batchmode 0 errors) and a 12-assertion
+  smoke test against the running relay process over real sockets.
+- ⚠ **Still NOT covered: an Android host frozen by the OS**, which is the case this was built for.
+  `OnApplicationPause` is that path and it cannot be exercised on Windows — open until there is an
+  Android build.
 
 ## Phase 5 — Town Hall Characters (TIER NOTE)
 
