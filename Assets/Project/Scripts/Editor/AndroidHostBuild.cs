@@ -1,0 +1,193 @@
+// EDITOR-ONLY. Lives in Assets/Project/Scripts/Editor/ — Unity's special "Editor" folder rule puts
+// this in Assembly-CSharp-Editor, so it is never in a player build.
+//
+// Android host build: the settings, and a one-click debug APK.
+//
+// 🔴 WHY THE SETTINGS ARE CODE AND NOT A CHECKLIST. Every value here is a field in
+// ProjectSettings.asset, which Unity holds in memory and REWRITES ON EXIT — so editing that file
+// underneath a running Editor is silently reverted (the same trap documented for
+// scripts/set-version.mjs). Applying them through PlayerSettings instead works with the Editor open,
+// is reviewable in a diff, and cannot drift from the build that consumes it, because
+// BuildAndroidDebug calls ConfigureAndroid first rather than trusting whoever clicked last.
+
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEngine;
+
+namespace Salem.EditorTools
+{
+    /// <summary>
+    /// Configures the Android player settings for the Salem host, and builds a debug APK.
+    ///
+    /// ⚠ Menu path is <c>Tools/Salem/Android/…</c>, matching the existing
+    /// <see cref="HostCardSpriteRegistryPopulator"/> rather than adding a second top-level menu —
+    /// one home for Salem tooling.
+    /// </summary>
+    public static class AndroidHostBuild
+    {
+        /// <summary>Android application id. PC is untouched and keeps its own Standalone id.</summary>
+        private const string AndroidApplicationId = "com.ughsmashgames.salem1692";
+
+        /// <summary>
+        /// Google Play requires **API 36 (Android 16)** for new apps and updates as of
+        /// 31 August 2026; existing apps need 35 to stay visible on newer devices.
+        ///
+        /// Cast from an int on purpose: the named <c>AndroidSdkVersions</c> member for a given level
+        /// only exists in Editor versions that shipped after it, and a hard reference would stop
+        /// this file compiling on an older Unity. The level still has to be INSTALLED in the Android
+        /// SDK for a build to succeed — that is a tooling install, not a code change.
+        ///
+        /// ⚠ Only binding if you ship through Play. A sideloaded APK or an itch.io build has no
+        /// target-API requirement at all, which for a local-group party game is a legitimate route.
+        /// </summary>
+        private const int PlayTargetSdk = 36;
+
+        /// <summary>
+        /// The one scene the host needs. Named explicitly rather than read from
+        /// <see cref="EditorBuildSettings.scenes"/> because that list does not contain it and has
+        /// every entry disabled — a build driven from it would ship no scenes at all. One scene is
+        /// genuinely enough: the splash, title and system menu are code-built DontDestroyOnLoad
+        /// overlays, not scenes.
+        /// </summary>
+        private const string HostScene = "Assets/Project/Scenes/Game/Networked_Game.unity";
+
+        private const string OutputDir = "Builds/Android";
+        private const string ApkName = "Salem1692-debug.apk";
+
+        // ─── Settings ─────────────────────────────────────────────
+
+        [MenuItem("Tools/Salem/Android/Configure Android Settings")]
+        public static void ConfigureAndroid()
+        {
+            var android = NamedBuildTarget.Android;
+
+            // Android only. Standalone keeps whatever it has, so the PC build is unaffected.
+            PlayerSettings.SetApplicationIdentifier(android, AndroidApplicationId);
+
+            PlayerSettings.SetScriptingBackend(android, ScriptingImplementation.IL2CPP);
+            // ARM64 alone. ARMv7 doubles IL2CPP build time and 64-bit has been required on Play
+            // since 2019; add it only if a specific old device turns up.
+            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+
+            // Landscape, both ways round, so the host can be set down either way.
+            //
+            // ⚠ These four flags are NOT per-platform — they are shared player settings. Harmless
+            // for the PC host (a desktop window ignores autorotation) but worth knowing before
+            // adding a portrait phone target later.
+            PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
+            PlayerSettings.allowedAutorotateToLandscapeLeft = true;
+            PlayerSettings.allowedAutorotateToLandscapeRight = true;
+            PlayerSettings.allowedAutorotateToPortrait = false;
+            PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
+
+            // The host is useless without the relay, so ask for the permission outright rather than
+            // relying on Unity inferring it from the build.
+            PlayerSettings.Android.forceInternetPermission = true;
+
+            PlayerSettings.Android.targetSdkVersion = (AndroidSdkVersions)PlayTargetSdk;
+
+            // Not touched, deliberately: minSdkVersion (whatever the project already allows),
+            // keystore settings (never in version control), and the bundle version code, which
+            // belongs to the release process rather than a per-build toggle.
+
+            AssetDatabase.SaveAssets();
+
+            Debug.Log(
+                "[AndroidHostBuild] Android settings applied:\n" +
+                $"  application id      {PlayerSettings.GetApplicationIdentifier(android)}\n" +
+                $"  scripting backend   {PlayerSettings.GetScriptingBackend(android)}\n" +
+                $"  architectures       {PlayerSettings.Android.targetArchitectures}\n" +
+                $"  target SDK          {(int)PlayerSettings.Android.targetSdkVersion} " +
+                $"(requested {PlayTargetSdk})\n" +
+                $"  min SDK             {(int)PlayerSettings.Android.minSdkVersion} (unchanged)\n" +
+                $"  internet permission {PlayerSettings.Android.forceInternetPermission}\n" +
+                "  orientation         landscape left + right only");
+
+            // Said out loud rather than left to a build failure: the cast above sets the field even
+            // when the Editor cannot deliver it.
+            if ((int)PlayerSettings.Android.targetSdkVersion != PlayTargetSdk)
+            {
+                Debug.LogWarning(
+                    $"[AndroidHostBuild] Target SDK did not take ({(int)PlayerSettings.Android.targetSdkVersion} " +
+                    $"instead of {PlayTargetSdk}). This Editor or its Android SDK does not have that " +
+                    "platform. Install it via Android Studio's SDK Manager, or Unity Hub's Android " +
+                    "module, before shipping to Google Play.");
+            }
+        }
+
+        // ─── Build ────────────────────────────────────────────────
+
+        [MenuItem("Tools/Salem/Android/Build Android (debug APK)")]
+        public static void BuildAndroidDebug()
+        {
+            // Checked first, because without the module BuildPipeline fails with an error that does
+            // not name the actual cause.
+            if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Android, BuildTarget.Android))
+            {
+                EditorUtility.DisplayDialog(
+                    "Android Build Support is not installed",
+                    "This Editor has no Android module, so it cannot build an APK.\n\n" +
+                    "Unity Hub ▸ Installs ▸ this version ▸ Add modules ▸ Android Build Support, " +
+                    "including the OpenJDK and Android SDK & NDK Tools sub-items.\n\n" +
+                    "Nothing has been changed.",
+                    "OK");
+                return;
+            }
+
+            if (!File.Exists(HostScene))
+            {
+                EditorUtility.DisplayDialog(
+                    "Host scene missing",
+                    $"Expected the host scene at:\n{HostScene}\n\nNothing has been built.",
+                    "OK");
+                return;
+            }
+
+            ConfigureAndroid();
+
+            // An APK, not an App Bundle: this is for sideloading onto a test device, and a .aab
+            // cannot be installed directly.
+            EditorUserBuildSettings.buildAppBundle = false;
+
+            Directory.CreateDirectory(OutputDir);
+            var outputPath = Path.Combine(OutputDir, ApkName);
+
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { HostScene },
+                locationPathName = outputPath,
+                target = BuildTarget.Android,
+                // Development: enables the DEVELOPMENT_BUILD define, which is what makes the
+                // deliberate socket drop (NetworkManager, F9) available for the reconnection test.
+                // A release build has neither.
+                options = BuildOptions.Development | BuildOptions.AllowDebugging,
+            };
+
+            var report = BuildPipeline.BuildPlayer(options);
+            var summary = report.summary;
+
+            if (summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded)
+            {
+                Debug.Log(
+                    $"[AndroidHostBuild] APK built: {Path.GetFullPath(outputPath)}\n" +
+                    $"  size      {summary.totalSize / (1024 * 1024)} MB\n" +
+                    $"  duration  {summary.totalTime:mm\\:ss}\n" +
+                    "Install with: adb install -r \"" + outputPath + "\"");
+            }
+            else
+            {
+                var errors = report.steps
+                    .SelectMany(s => s.messages)
+                    .Where(m => m.type == LogType.Error || m.type == LogType.Exception)
+                    .Select(m => m.content)
+                    .Take(5);
+
+                Debug.LogError(
+                    $"[AndroidHostBuild] Build {summary.result} with {summary.totalErrors} error(s).\n" +
+                    string.Join("\n", errors));
+            }
+        }
+    }
+}

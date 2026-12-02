@@ -39,6 +39,15 @@ namespace Salem.UI.HostDisplay
         [Tooltip("Everything lobby-only. Switched off once the game starts.")]
         [SerializeField] private GameObject content;
 
+        /// <summary>
+        /// Whether the lobby is currently on screen. Read-only; the panel still owns its own
+        /// visibility (shown on wake, hidden on <c>OnGameStarted</c>) and nothing outside may set it.
+        ///
+        /// Exposed so a platform overlay can appear alongside the lobby and disappear with it, rather
+        /// than duplicating the show/hide rule and drifting out of step with it.
+        /// </summary>
+        public bool IsShowing => content != null && content.activeSelf;
+
         [Header("Room code")]
         [SerializeField] private TMP_Text roomCodeText;
         [Tooltip("Shown while waiting for the server to assign a code.")]

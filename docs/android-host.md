@@ -1,0 +1,195 @@
+# Android host
+
+Running the Unity host on an Android phone or tablet, so a group can play with no PC in the room.
+
+The Android host is **the same host**, not a reduced one. It connects out to the deployed relay over
+`wss://`, shows the room code and join URL, and holds the whole game in memory exactly as the PC
+build does. Nothing in the protocol changes, nothing in the rules changes, and the relay cannot tell
+the two apart. `protocolVersion` stays **1**.
+
+---
+
+## What is actually Android-specific
+
+Three things, and that is the whole list. Everything else is shared code running unmodified.
+
+| | Where | Why |
+|---|---|---|
+| Screen never sleeps | `AndroidHostRuntime` | The board is read across a room for an hour with no touch input — precisely what the idle timer switches the screen off for. |
+| "Keep this app open" notice in the lobby | `AndroidHostRuntime` | Android pauses Unity's game loop when the app leaves the foreground. See below. |
+| Safe-area inset | `AndroidHostRuntime` | Keeps the board clear of the notch, punch-hole and gesture bar. |
+
+`Assets/Project/Scripts/UI/HostDisplay/AndroidHostRuntime.cs` holds all three, inside a single
+`#if UNITY_ANDROID`, so on every other platform it compiles to an empty class. It is
+self-bootstrapping (`[RuntimeInitializeOnLoadMethod]`) like `HostSplashScreen`, `HostTitleScreen`
+and `HostSystemMenu` — which means **no scene was edited**, and the PC build's scenes are
+byte-identical on this branch.
+
+The gate is `#if UNITY_ANDROID` and deliberately **not** `&& !UNITY_EDITOR`: excluding the Editor
+would mean this code could never be compiled on a machine with no Android player module — the
+machine it is most likely to be broken on.
+
+### Backgrounding: survivable, not free
+
+🔴 **Android PAUSES Unity's game loop whenever the app leaves the foreground.** A notification
+pulled down, the screen locking, a switch to another app — the host stops answering the relay and
+stops driving the game. `Application.runInBackground` does not change this, and **an Android
+foreground service would not either**: a service keeps a *process* alive, and the problem is that
+Unity's own loop is stopped.
+
+So the fix is not to prevent it but to survive it, which is what host reconnection is for:
+
+- The relay **reserves** the room (`host_disconnected`, not `room_closed`) and keeps every seat,
+  every seat token and the room code.
+- On resume, `NetworkManager.AfterSocketConnected` sends `rejoin_host` with the host token and gets
+  the **same room code** back, plus the roster it missed.
+- `OnApplicationPause` / `OnApplicationFocus` reset the reconnect backoff, so a host backgrounded
+  for a minute does not come back with its retry budget already spent.
+- The window is **`HOST_GRACE_MS` = 120 seconds**. Past that the room is reaped and the game is over.
+
+That is why the lobby notice says *"Keep this app open during the game. If you switch away, play
+pauses for everyone."* — it is accurate, which "the game will be fine" would not be.
+
+See `docs/host-reconnect-playtest.md` and CLAUDE.md → *Host Reconnection*.
+
+### Touch needed no code at all
+
+Checked rather than assumed:
+
+- `activeInputHandler: 2` (both input systems), so `Input.GetKeyDown` works.
+- The host scene has an `EventSystem`, and `HostTitleScreen` / `HostSystemMenu` each create one if
+  there is not one — so buttons are live in any scene.
+- Every host control is a real `UnityEngine.UI.Button`, and the standalone input module routes
+  touches to buttons on Android without configuration.
+- Android's **back** gesture arrives as `KeyCode.Escape`, which is already exactly what
+  `HostSystemMenu` opens on and what `HostTitleScreen` uses to leave the instructions page.
+- `HostSplashScreen` dismisses on `Input.anyKeyDown || GetMouseButtonDown(0)`; a tap satisfies the
+  second.
+
+---
+
+## Building
+
+### Manual Editor steps (must be done by hand, once)
+
+1. **Install Android Build Support.** Unity Hub ▸ Installs ▸ 6000.0.72f1 ▸ ⚙ ▸ Add modules ▸
+   **Android Build Support**, and tick both sub-items, **OpenJDK** and **Android SDK & NDK Tools**.
+   ⚠ Without this the Editor cannot switch platform or build, and
+   `Tools/Salem/Android/Build Android (debug APK)` will say so and change nothing.
+2. **Switch the active platform.** File ▸ Build Profiles (or Build Settings) ▸ **Android** ▸ Switch
+   Platform. The first switch re-imports every texture and takes a while.
+3. **Enable USB debugging on the device.** Settings ▸ About phone ▸ tap *Build number* seven times ▸
+   back ▸ System ▸ Developer options ▸ **USB debugging**. Accept the RSA prompt when the cable goes in.
+
+### Then, from the Editor menu
+
+```
+Tools ▸ Salem ▸ Android ▸ Configure Android Settings
+Tools ▸ Salem ▸ Android ▸ Build Android (debug APK)
+```
+
+`Configure Android Settings` is applied **through the `PlayerSettings` API, not by editing
+`ProjectSettings.asset`** — Unity holds that file in memory and rewrites it on exit, so a hand edit
+under a running Editor is silently reverted (the same trap as `scripts/set-version.mjs`). The build
+command calls the configure command first, so the two cannot drift.
+
+What it sets (`Assets/Project/Scripts/Editor/AndroidHostBuild.cs`):
+
+| Setting | Value | Note |
+|---|---|---|
+| Application id | `com.ughsmashgames.salem1692` | Android only; Standalone keeps its own. |
+| Scripting backend | IL2CPP | Required for 64-bit. |
+| Architecture | ARM64 only | 64-bit has been required on Play since 2019; ARMv7 only doubles build time. |
+| Orientation | Landscape left + right | The board is a landscape layout. ⚠ These flags are **not** per-platform. |
+| Internet permission | Forced on | The host is useless without the relay. |
+| Target SDK | 36 | See below. |
+
+Left alone on purpose: `minSdkVersion`, keystore settings (never in version control), and the bundle
+version code, which belongs to the release process.
+
+The output is `Builds/Android/Salem1692-debug.apk`, a **Development build** — which is what defines
+`DEVELOPMENT_BUILD` and so makes the deliberate socket drop (F9) available for reconnection testing.
+`Builds/Android/`, `*.keystore`, `*.jks` and `keystore.properties` are all git-ignored.
+
+Install it with:
+
+```powershell
+adb install -r "Builds\Android\Salem1692-debug.apk"
+```
+
+### Target API 36
+
+Google Play requires **API 36 (Android 16)** for new apps and updates from **31 August 2026**. The
+value is set by an int cast rather than a named `AndroidSdkVersions` member, so the file still
+compiles on an Editor that shipped before that level existed; the level must still be *installed* in
+the Android SDK for a build to succeed, and `ConfigureAndroid` logs a warning naming the problem if
+the setting did not take.
+
+⚠ **Only binding if you ship through Play.** A sideloaded APK or an itch.io download has no
+target-API requirement at all, which for a local-group party game is a legitimate route — and the
+one this debug APK is for.
+
+❓ **Unverified:** whether 6000.0.72f1 can target API 36 at all. It may need a newer Editor, which is
+a decision to take deliberately, not in passing.
+
+---
+
+## Relay and client URLs
+
+The host reads them with this precedence (`DeploymentConfig`): **command-line argument → environment
+variable → Inspector value**. The scene already carries the production values, so a normal Android
+build needs no configuration.
+
+To point a build at a local relay instead, set the environment overrides before launching (or pass
+`-server` / `-clienturl` to a desktop build):
+
+```powershell
+$env:SALEM_SERVER_URL = 'ws://192.168.1.155:3000'
+```
+
+```powershell
+$env:SALEM_CLIENT_URL = 'http://192.168.1.155:5173'
+```
+
+⚠ On a phone, `localhost` is the phone. A local relay must be addressed by the PC's LAN IP, and the
+relay started with `CORS_ORIGIN` set to the client origin the phones will actually use.
+
+---
+
+## Device test checklist
+
+Nothing below is covered by the automated suites, and the first two are the whole reason the Android
+host needed work at all.
+
+- [ ] 🔴 **Background the app mid-game** (home gesture), wait ~10s, return. Phones show *"Waiting for
+      the host"* and then clear; **the room code is unchanged**; the board and the turn are intact.
+      A *new* code means the host created a second room — the exact bug host reconnection exists to
+      fix, and it looks like success from the host screen.
+- [ ] 🔴 **Lock the screen mid-game**, wait ~10s, unlock. Same expectations. This is the
+      `OnApplicationPause` path, and it cannot be exercised on Windows at all.
+- [ ] Background the app for **over 120 seconds**. Expect the room reaped: phones return to the join
+      screen, and the host is honest about the game being over rather than appearing to resume.
+- [ ] **Leave it idle for 15 minutes on the lobby.** The screen must not switch off.
+- [ ] **Rotate the device** 180°. The board re-insets and does not accumulate a growing margin (the
+      inset is re-applied absolutely from the authored offsets, so a repeat rotation is a no-op).
+- [ ] On a notched device, check **nothing important sits under the notch or the gesture bar** — the
+      room code, the join URL, the seat ring, the event log.
+- [ ] **Tap every control**: the splash dismisses, the title buttons and instructions Back respond,
+      the lobby's Start / ± / pace buttons respond.
+- [ ] Press the **back** gesture in-game: the system menu opens (Escape) and the app does not quit.
+- [ ] The **lobby notice** is visible on the lobby and gone once the game starts.
+- [ ] A **phone joins** using the URL and code shown on the Android host screen.
+- [ ] A **mirror** (a TV browser, a second tablet) joins at `/display` and shows the same board — the
+      case this is built for, since the host device is in someone's hand rather than on a table.
+- [ ] Play a full short game through to `game_over`.
+
+### Not yet built
+
+**The host cannot play from inside the app.** The intended setup — one person's phone hosts and that
+same person plays — needs a player surface in Unity for roughly ten prompt types, and it collides
+head-on with Phase-7 locked decision 0 (*no interactive controls on the in-game host screen*), so it
+has to be a separate surface rather than additions to the board. Until it exists, the host player
+joins on a second device, or the group plays with the host as a pure board.
+
+The workable interim setup, and a good one: **host on the phone, cast or point a TV browser at
+`/display`**. The phone is then the game server and the TV is the board.

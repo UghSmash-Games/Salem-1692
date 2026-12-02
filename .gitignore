@@ -88,3 +88,14 @@ docs/Salem_Tryal Cards.pdf
 # Steam build logs (SteamPipe buildoutput)
 /Builds/SteamOutput/
 /Builds/SteamOutputPlaytest/
+
+# Player builds. *.apk / *.aab above catch the artifacts; this catches the whole output tree,
+# including the IL2CPP intermediates and symbol folders an Android build leaves beside the APK.
+/Builds/Android/
+
+# Signing keys and their passwords. NEVER commit these: a leaked upload key lets someone else
+# publish an update to the store listing, and Google cannot simply swap it back.
+*.keystore
+*.jks
+keystore.properties
+
