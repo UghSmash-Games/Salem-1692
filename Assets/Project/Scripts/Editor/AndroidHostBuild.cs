@@ -167,9 +167,16 @@ namespace Salem.EditorTools
 
             if (summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded)
             {
+                // The size is read off DISK, not from summary.totalSize. On Android those differ by
+                // more than an order of magnitude — totalSize counts the uncompressed build output
+                // (it reported 1337 MB for a 91 MB APK), and the number anyone cares about is what
+                // actually has to reach a phone.
+                long apkBytes = File.Exists(outputPath) ? new FileInfo(outputPath).Length : 0L;
+
                 Debug.Log(
                     $"[AndroidHostBuild] APK built: {Path.GetFullPath(outputPath)}\n" +
-                    $"  size      {summary.totalSize / (1024 * 1024)} MB\n" +
+                    $"  apk size  {apkBytes / (1024f * 1024f):0.0} MB on disk " +
+                    $"({summary.totalSize / (1024 * 1024)} MB uncompressed)\n" +
                     $"  duration  {summary.totalTime:mm\\:ss}\n" +
                     "Install with: adb install -r \"" + outputPath + "\"");
             }

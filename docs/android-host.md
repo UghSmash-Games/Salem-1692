@@ -151,6 +151,26 @@ Install it with:
 adb install -r "Builds\Android\Salem1692-debug.apk"
 ```
 
+### First successful build — 2026-12-02
+
+| | |
+|---|---|
+| APK | `Builds/Android/Salem1692-debug.apk`, **90.9 MB** |
+| Build time | **26 min** (first Android build: full texture re-import + IL2CPP from cold) |
+| Application id | `com.ughsmashgames.salem1692` |
+| Backend / ABI | IL2CPP, **arm64-v8a only** — verified as the one `lib/` ABI in the APK |
+| SDK | target **36**, min **23** |
+| Contents verified | `AndroidManifest.xml`, `classes.dex`, `libil2cpp.so`, `libunity.so`, 85 `assets/bin/Data` entries, 477 entries total |
+
+🔴 **The first attempt failed, and the cause was not Android.** Eight clang errors, all of them
+`D:/GitHub/Salem-1692/version(1,1): error: expected unqualified-id` — the repo's version file was
+named plain `VERSION`, Unity puts the project root on the C++ include path, and the NDK's libc++
+headers `#include <version>`. See [versioning.md](versioning.md) → *The `.txt` is load-bearing*. It
+could only ever have surfaced here, because Android forces IL2CPP and the desktop player does not.
+
+⚠ `Builds/Android/` also gets a `Salem 1692_BurstDebugInformation_DoNotShip/` folder. It is
+git-ignored along with the rest of `Builds/Android/`, and the name means what it says.
+
 ### Target API 36
 
 Google Play requires **API 36 (Android 16)** for new apps and updates from **31 August 2026**. The
@@ -163,8 +183,10 @@ the setting did not take.
 target-API requirement at all, which for a local-group party game is a legitimate route — and the
 one this debug APK is for.
 
-❓ **Unverified:** whether 6000.0.72f1 can target API 36 at all. It may need a newer Editor, which is
-a decision to take deliberately, not in passing.
+✅ **Confirmed 2026-12-02.** 6000.0.72f1 ships API 36 — installing the Android module brought down
+`android-sdk-platforms-34/35/36`, `android-sdk-build-tools-36.0.0`, `android-ndk-r27c`,
+`cmake-3.22.1` and OpenJDK 17.0.9, and a real build reported `target SDK 36 (requested 36)`. No
+newer Editor is needed.
 
 ---
 
