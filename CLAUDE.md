@@ -378,9 +378,11 @@ the screen locking backgrounds the app and Unity stops pumping the WebSocket.
   platform fork in the reconnect path means each build runs code the other's testing never covers.
 - **`protocolVersion` stays 1** — pure additions. An old host never sends `rejoin_host`; an old web
   client ignores the new events (and simply shows nothing while the host is away).
-- ⚠ **Still only verified by tests + batchmode compile** (server 126). The web client does **not yet
-  render** a waiting state for `host_disconnected`/`host_reconnected`, so today a phone just sits
-  there during the gap. Needs a live drop test and the phone/mirror UI.
+- ⚠ **Verified by tests + a clean batchmode compile only** (server 126, webclient 242, tsc clean).
+  The phone and mirror waiting state IS built (`HostAwayBanner` + `session.hostAway`), and a test
+  locks the one distinction that matters: `host_disconnected` must NOT clear the stored seat the way
+  `room_closed` does, or a phone could not return to a game that never ended. What remains is a LIVE
+  drop test against a real Unity host — background the host mid-game and watch a phone recover.
 
 ## Phase 5 — Town Hall Characters (TIER NOTE)
 
