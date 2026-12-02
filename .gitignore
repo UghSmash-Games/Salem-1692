@@ -99,3 +99,6 @@ docs/Salem_Tryal Cards.pdf
 *.jks
 keystore.properties
 
+# Unity build scratch. Created by the Android/IL2CPP build (Bee's debug + tool
+# temp), regenerated every build, ~5 MB and growing.
+/.utmp/
