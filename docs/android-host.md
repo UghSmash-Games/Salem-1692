@@ -251,12 +251,51 @@ relay until `fix/host-reconnect` is deployed.
 Nothing below is covered by the automated suites, and the first two are the whole reason the Android
 host needed work at all.
 
-- [ ] 🔴 **Background the app mid-game** (home gesture), wait ~10s, return. Phones show *"Waiting for
+- [x] 🔴 **Background the app mid-game** (home gesture), wait ~10s, return. Phones show *"Waiting for
       the host"* and then clear; **the room code is unchanged**; the board and the turn are intact.
       A *new* code means the host created a second room — the exact bug host reconnection exists to
       fix, and it looks like success from the host screen.
-- [ ] 🔴 **Lock the screen mid-game**, wait ~10s, unlock. Same expectations. This is the
+      **PASSED on device 2026-12-02** (13s away, mid-conspiracy). Room `QSKL` reclaimed, not recreated.
+- [x] 🔴 **Lock the screen mid-game**, wait ~10s, unlock. Same expectations. This is the
       `OnApplicationPause` path, and it cannot be exercised on Windows at all.
+      **PASSED on device 2026-12-02** (13s locked). Same room, same board, play continued.
+
+#### What the device log showed, 2026-12-02
+
+The phones clearing on their own is the visible half; the log is the half that proves it was the SAME
+room rather than a convincing replacement.
+
+```
+20:00:47  Room created: QSKL          ← the ONLY create_room in the whole session
+20:05:26  pauseUnity → 20:05:31 onResume      (5s away: no reconnect at all)
+20:05:59  pauseUnity → 20:06:12 onResume      (13s away)
+20:06:12  app resumed with a dead socket — reconnecting now.
+20:06:12  app focused while a connect is already in flight — leaving it alone.
+20:06:12  Reclaiming room QSKL on the new socket.
+20:06:12  Room QSKL reclaimed — 2 seat(s) in the roster.
+20:06:12  Re-sending action_request to p0 after reconnect.
+20:06:28  pauseUnity → 20:06:41 onResume      (13s away, screen LOCKED)
+20:06:41  Ignoring disconnect (Abnormal) from a socket already replaced.
+20:06:41  Reclaiming room QSKL on the new socket.
+20:06:41  Re-sending action_request to p0 after reconnect.
+20:06:50  Tryal pick submit from p0 → Conspiracy resolved. Resuming Day phase.
+```
+
+Three things worth reading off that beyond the headline:
+
+- **One `Room created` for the entire session**, across two drops. That single line is the test. Both
+  reclaims name `QSKL`, and no `room_closed`, `host_rejoin_failed` or *"relay sent no host token"*
+  appears anywhere in the buffer.
+- ⚠ **A 5-second backgrounding did not drop the socket at all** — pause at 20:05:26, resume at
+  20:05:31, and `ResumeConnection` found a live socket and did nothing. So the reconnect path is for
+  *longer* interruptions; brief ones never reach it. Worth knowing before concluding from a short test
+  that reconnection "works", because it may simply not have run.
+- ✅ **`ResendPendingPrompt` ran on a real device**, twice. `action_request` to `p0` was re-issued
+  after both drops, during a conspiracy, and that player's `tryal_pick_submit` landed afterwards and
+  resolved the phase — so the host dropped twice while holding an open prompt and the game carried on.
+  (The host-side prompt replay was already verified on desktop on 2026-12-01; what is new is that it
+  holds through an `OnApplicationPause` freeze. The still-unverified case is the mirror image — a
+  PHONE dropping while IT holds an open prompt — which this test does not touch.)
 - [ ] Background the app for **over 120 seconds**. Expect the room reaped: phones return to the join
       screen, and the host is honest about the game being over rather than appearing to resume.
 - [ ] **Leave it idle for 15 minutes on the lobby.** The screen must not switch off.

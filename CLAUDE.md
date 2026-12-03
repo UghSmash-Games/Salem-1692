@@ -386,9 +386,16 @@ the screen locking backgrounds the app and Unity stops pumping the WebSocket.
   creating a SECOND room) looks like success from the host screen.
 - Also covered by tests (server 126, webclient 242, tsc clean, batchmode 0 errors) and a 12-assertion
   smoke test against the running relay process over real sockets.
-- ⚠ **Still NOT covered: an Android host frozen by the OS**, which is the case this was built for.
-  `OnApplicationPause` is that path and it cannot be exercised on Windows — open until there is an
-  Android build.
+- ✅ **CLOSED 2026-12-02 — an Android host frozen by the OS**, the case this was built for and the
+  one Windows cannot exercise. Verified on a real device against a LAN relay: backgrounded mid-game
+  (13s) and screen-locked mid-game (13s), both with a prompt open. **One `Room created` in the whole
+  session across both drops**, both reclaims naming the same code, `ResendPendingPrompt` re-issuing
+  `action_request` each time, and the conspiracy resolving afterwards. That single create line is the
+  assertion — the original bug (host silently minting a SECOND room) looks like success on screen.
+  Log and caveats: `docs/android-host.md` § Device test checklist.
+- ⚠ **A drop shorter than ~10s never reaches the reconnect path** — the socket survives it and
+  `ResumeConnection` finds it live. A brief test can therefore pass without any reconnection code
+  having run; use ≥10s when testing this deliberately.
 
 ## Phase 5 — Town Hall Characters (TIER NOTE)
 
