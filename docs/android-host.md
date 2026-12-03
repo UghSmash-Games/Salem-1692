@@ -311,6 +311,13 @@ Three things worth reading off that beyond the headline:
 - [ ] A **mirror** (a TV browser, a second tablet) joins at `/display` and shows the same board — the
       case this is built for, since the host device is in someone's hand rather than on a table.
 - [ ] Play a full short game through to `game_over`.
+- [ ] **No red errors in `adb logcat -s Unity:V` during a game with AI seats.** The dead
+      `AIPlayer.GameManager` field was removed on `dev` (`b974d92`) after it logged
+      *"[AI Player] Missing GameManager reference for RNG"* once per AI seat — four times in one
+      session, and the only error text in the whole buffer. Verified gone from the compiled assembly,
+      but the APK on the device predates the fix, so confirm on the next build. Worth checking the
+      buffer is genuinely EMPTY of errors rather than just missing that one line: the reason this
+      mattered is that constant noise would bury a real error.
 
 ### Not yet built
 
