@@ -148,6 +148,16 @@ namespace Salem.EditorTools
             // cannot be installed directly.
             EditorUserBuildSettings.buildAppBundle = false;
 
+            // 🔴 BuildOptions.Development does NOT set this, and that cost a build on 2026-12-02.
+            // They are two separate pieces of state: the BuildOptions flag below genuinely produces a
+            // debuggable development player (verified — the APK manifest carries android:debuggable),
+            // while EditorUserBuildSettings.development is the Editor's own toggle and stayed false.
+            // Anything that has to ASK whether this is a development build can only see the latter,
+            // so a build post-processor read "release" while building a development APK and skipped
+            // the dev-only cleartext patch. Setting it here makes the two agree, and makes the
+            // Editor's Build Profiles window show the truth about what this menu item does.
+            EditorUserBuildSettings.development = true;
+
             Directory.CreateDirectory(OutputDir);
             var outputPath = Path.Combine(OutputDir, ApkName);
 

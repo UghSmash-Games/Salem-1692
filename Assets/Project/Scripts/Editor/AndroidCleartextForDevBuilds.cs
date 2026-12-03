@@ -43,12 +43,22 @@ namespace Salem.EditorTools
         public void OnPostGenerateGradleAndroidProject(string path)
         {
             // The single question that decides everything this class does.
+            //
+            // ⚠ EditorUserBuildSettings.development is the ONLY development signal a build
+            // post-processor can see, and it is NOT set by BuildOptions.Development — they are
+            // separate state. A build driven by code therefore has to set it explicitly, which
+            // AndroidHostBuild.BuildAndroidDebug now does. Before it did, this method read
+            // "release" while a genuinely debuggable APK was being built and silently skipped the
+            // patch, leaving the seat panel to fail on device with a bare
+            // ERR_CLEARTEXT_NOT_PERMITTED. If that ever reappears, check this flag first.
             if (!EditorUserBuildSettings.development)
             {
                 Debug.Log(
                     "[AndroidCleartext] Release build — cleartext HTTP left BLOCKED. The in-app " +
                     "player panel will require https/wss. This is deliberate: the relay carries " +
-                    "every player's private state.");
+                    "every player's private state. (If you expected a DEV build, check that the " +
+                    "build path sets EditorUserBuildSettings.development — BuildOptions.Development " +
+                    "does not.)");
                 return;
             }
 

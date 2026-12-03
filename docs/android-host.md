@@ -431,13 +431,44 @@ symbols landed:
 The second and third rows are the point: present in a player build, absent from the Editor's. A
 compile that showed them in neither would be the false pass this check exists to catch.
 
-### Still not device-tested
+### Device-verified 2026-12-02
 
-⚠ **None of this has run on hardware yet** — it compiles in the player configuration and that is
-all. The parts most likely to need work are the ones a compiler cannot judge: whether the WebView
-renders rather than showing black until focused, whether the soft keyboard behaves over the Unity
-view, and whether the reserved strip lines up with the drawn bar on a device whose
-`Canvas.scaleFactor` differs from the test device.
+Ran on hardware, first attempt, and every part a compiler could not judge worked:
+
+```
+[AndroidCleartext] DEVELOPMENT build — cleartext HTTP ENABLED
+[AndroidHostSeatPanel] Seat panel opened at http://192.168.1.155:5173/join?code=AMXE
+[AndroidWebView] Panel created at ... (2340x963, 117px reserved at top)
+WebView{... 0,117-2340,1080}            ← Android's own layout, matching the reservation exactly
+[AndroidHostSeatPanel] Seat panel closed — board visible again.
+```
+
+- **The WebView renders** — no black-until-focused, which was the most likely failure.
+- **The reserved strip lines up.** The Unity bar is drawn in the top 117px and Android placed the
+  view at `y=117`, so the two agree on the same device. Still unproven on a device whose
+  `Canvas.scaleFactor` differs.
+- **Cleartext passes** — no `ERR_CLEARTEXT_NOT_PERMITTED`. Only benign `chromium` tile-memory
+  warnings.
+- **The code arrives prefilled and the name field is empty**, so the join is still deliberate.
+- **Zero error-level Unity lines for the whole session**, including a 4-AI game that dealt, ran turns
+  and reached `AITurnSequencer` — which is also what confirms the dead `AIPlayer.GameManager` field
+  is gone (that error used to fire once per AI seat, at `Instantiate`).
+
+⚠ **Not yet exercised:** the soft keyboard over the Unity view (the name field was never typed
+into), and actually playing a hand from the panel.
+
+### Two cosmetic defects found while testing
+
+Neither affects play; both are recorded rather than fixed, because they belong to the host-screen
+layout rather than to this feature.
+
+1. **An unpainted band down the left edge**, roughly 85px, showing the camera's clear colour. It is
+   the display-cutout region that `AndroidHostRuntime`'s safe-area pass insets the UI away from —
+   nothing paints the space left behind. Visible on the title screen, the lobby and behind the seat
+   bar. The fix is a full-bleed background behind the inset canvas, not a change to the inset.
+2. **`MY SEAT` overlaps the keep-open warning.** The warning is a full-width bottom strip and the
+   button is bottom-right, so they share that corner during the lobby. Moving the button above the
+   strip while the lobby is showing would settle it.
 
 ### Earlier limitation, now addressed
 
