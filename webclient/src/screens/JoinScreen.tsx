@@ -1,6 +1,16 @@
 /**
  * Join screen — players enter a 4-letter room code and a display name.
  * Reached at /join. On `joined`, the store updates and App routes onward.
+ *
+ * The code may be prefilled from the URL: `/join?code=ABCD`. That exists because the Android host
+ * opens this screen INSIDE its own app to take a seat, and making someone read a code off the very
+ * screen they are covering up is absurd — but it is deliberately not Android-only plumbing. It is
+ * also what a QR code or a shared link needs, so it is a normal feature of the join screen.
+ *
+ * ⚠ Prefilling does NOT auto-submit, and should not start doing so. A seat is claimed on submit,
+ * and auto-claiming one the instant a link is opened would take a seat for someone who was only
+ * looking — and take it under whatever name happened to be stored. The display name is always the
+ * player's own deliberate act.
  */
 
 import { useState, type FormEvent } from 'react';
@@ -8,11 +18,24 @@ import { connect, joinRoom } from '../socket/socketClient';
 import { useGameStore } from '../store/gameStore';
 import { APP_VERSION_LABEL } from '../version';
 
+/**
+ * The `code` query parameter, normalised the same way typing it is: upper-cased, letters only,
+ * 4 max. Anything that does not survive that is treated as absent rather than as an error — a
+ * malformed link should leave an empty field to type into, not an error state with no recovery.
+ */
+function codeFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const raw = new URLSearchParams(window.location.search).get('code');
+  if (!raw) return '';
+  return raw.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+}
+
 export function JoinScreen() {
   const joinError = useGameStore((s) => s.session.joinError);
   const beginJoin = useGameStore((s) => s.beginJoin);
 
-  const [code, setCode] = useState('');
+  // Read once, on mount: a lazy initialiser, so later typing is never overwritten by a re-render.
+  const [code, setCode] = useState(codeFromUrl);
   const [name, setName] = useState('');
 
   const codeValid = /^[A-Z]{4}$/.test(code);
