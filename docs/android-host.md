@@ -319,9 +319,103 @@ Three things worth reading off that beyond the headline:
       buffer is genuinely EMPTY of errors rather than just missing that one line: the reason this
       mattered is that constant noise would bury a real error.
 
-### Not yet built
+## The host's own seat (Step 4)
 
-**The host cannot play from inside the app.** The intended setup — one person's phone hosts and that
+The host device is somebody's **only** device, so the person running the game has to be able to play
+on it. Built as an in-app **WebView panel** that loads the ordinary web player client at
+`/join?code=ABCD`, toggled by a `MY SEAT` button on the board.
+
+### Why the web client and not a Unity player UI
+
+The player surface is the whole `IPlayerInput` contract — seven prompts: `RunTurn`,
+`RequestTarget`, `RequestTryal`, `RequestSecretPhase`, `RequestDeckRearrange`, `RequestCardPick`,
+`RequestConfirmation`. That surface already exists, is what every other player uses, and carries the
+**masking invariant** (identical layout, controls and timing whatever your role) with 249 tests
+behind it.
+
+🔴 Rebuilding it in Unity would put a **fairness-critical UI in a second renderer that has no
+play-mode test harness at all**. A masking regression there would be silent, and it would leak who
+is acting — in a social deduction game. Reusing the web client means the project has exactly one
+player UI and the host is just another phone pointed at it.
+
+**No new package.** It uses `com.unity.modules.androidjni`, already in the manifest, rather than a
+WebView asset.
+
+**In-app, not the system browser.** Launching Chrome would background Unity, and a backgrounded host
+**stops the game for everyone** until it returns — the whole subject of the host-reconnection work,
+with the room reaped after 120s. An embedded view keeps Unity foregrounded and pumping its socket.
+
+### Phase-7 locked decision 0 does not forbid this
+
+The headline *"zero interactive controls on the in-game host screen"* sounds like it does, so the
+rule's own stated rationale is what matters: it exists *"to stop unauthorized inputs that affect
+play"* — the old `DrawPileUI` button let **anyone standing at the host machine force the current
+player's draw**. This is the opposite: a private surface for the host's own seat, on the host's own
+handheld, which can only submit that one player's legitimate actions through the ordinary player
+socket. The precedent is already argued in that document for the lobby's host-operator controls,
+which are *"structurally incapable of appearing during play"*. Both properties hold here — the
+button appears only once a room exists, and every control belongs to one seat. It is also **Android
+only**, so the PC host screen is unchanged.
+
+### Three things that are not obvious
+
+- **The top strip is not decoration.** A native WebView is added on top of Unity's view and draws
+  over **everything Unity renders**, so a Unity close button underneath it would be invisible and
+  untappable. The WebView is therefore given the screen *minus* a 96-unit strip, and that strip is
+  the only place a Unity-drawn control can be both seen and tapped while the panel is open.
+- **`setDomStorageEnabled(true)` is load-bearing.** The player client keeps its **seat token** in
+  `localStorage`, which is DOM storage. Without it the host's seat could not survive a page reload —
+  the exact failure the seat token exists to prevent.
+- **Closing HIDES the view, it does not destroy it.** The page keeps its socket, its seat and any
+  open prompt, so the host can glance at the board mid-decision and come back. A destroyed view would
+  have to re-join.
+
+### Cleartext HTTP: dev builds only
+
+A LAN dev client is plain `http://<lan-ip>:5173`, and Android blocks cleartext by default.
+
+⚠ **It looks as though Android does not care, and that is misleading.** The host already reaches
+`ws://<lan-ip>:3000` with no manifest change — because Unity's NativeWebSocket opens a **raw TCP
+socket**, which Android's network-security policy never inspects. The policy covers Android's own
+HTTP stacks, WebView included. So the relay connection is invisible to it while the seat panel is
+squarely inside it, failing with a bare `ERR_CLEARTEXT_NOT_PERMITTED`.
+
+`AndroidCleartextForDevBuilds` adds `usesCleartextTraffic="true"` to the **generated** manifest, and
+**only when `EditorUserBuildSettings.development` is set**. That gate is a security boundary: a
+shipped host must refuse plain http, because the relay carries every player's `private_state` —
+their tryal cards and their role. Same posture as `DeploymentConfig`'s on-device override file.
+
+It patches Unity's generated manifest rather than checking in an `Assets/Plugins/Android/
+AndroidManifest.xml`, which would override the whole manifest and then silently rot whenever Unity
+changed what it generates.
+
+### Verifying it compiles
+
+`#if UNITY_ANDROID && !UNITY_EDITOR` bodies are invisible to **every** Editor compile, batchmode
+included, so "0 errors" proves nothing about them. Re-run Unity's own `.rsp` through Roslyn with the
+`UNITY_EDITOR*` defines stripped (see *Compile-checking the Android code* above), then confirm the
+symbols landed:
+
+| symbol / literal | player cfg | editor cfg |
+|---|---|---|
+| `AndroidWebView`, `AndroidHostSeatPanel` | yes | yes |
+| `CreateView`, `RunOnUiThread` | **yes** | no |
+| `setDomStorageEnabled`, `addContentView`, `android.webkit.WebView` | **yes** | no |
+
+The second and third rows are the point: present in a player build, absent from the Editor's. A
+compile that showed them in neither would be the false pass this check exists to catch.
+
+### Still not device-tested
+
+⚠ **None of this has run on hardware yet** — it compiles in the player configuration and that is
+all. The parts most likely to need work are the ones a compiler cannot judge: whether the WebView
+renders rather than showing black until focused, whether the soft keyboard behaves over the Unity
+view, and whether the reserved strip lines up with the drawn bar on a device whose
+`Canvas.scaleFactor` differs from the test device.
+
+### Earlier limitation, now addressed
+
+**The host could not play from inside the app.** The intended setup — one person's phone hosts and that
 same person plays — needs a player surface in Unity for roughly ten prompt types, and it collides
 head-on with Phase-7 locked decision 0 (*no interactive controls on the in-game host screen*), so it
 has to be a separate surface rather than additions to the board. Until it exists, the host player
