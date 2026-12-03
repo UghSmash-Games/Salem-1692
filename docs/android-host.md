@@ -192,23 +192,57 @@ newer Editor is needed.
 
 ## Relay and client URLs
 
-The host reads them with this precedence (`DeploymentConfig`): **command-line argument → environment
-variable → Inspector value**. The scene already carries the production values, so a normal Android
-build needs no configuration.
+The host reads them with this precedence (`DeploymentConfig`): **command-line argument → on-device
+config file → environment variable → Inspector value**. The scene already carries the production
+values, so a normal Android build needs no configuration at all.
 
-To point a build at a local relay instead, set the environment overrides before launching (or pass
-`-server` / `-clienturl` to a desktop build):
+🔴 **On Android the config file is the ONLY tier that works.** There is no command line to pass
+`-server` on and no shell to export `SALEM_SERVER_URL` in, so the other two overrides are
+unreachable. Without the file, pointing a phone at a LAN relay would mean editing the Inspector value
+and rebuilding — a 25-minute IL2CPP build to change one string, and a scene edit that could be
+committed by accident and ship a dev URL to players.
+
+⛔ **Development builds only, and that is a security boundary.** The relay carries every player's
+`private_state` — their tryal cards and role — so a file that redirects the host to an arbitrary
+relay is a way to read the whole table's secrets. In a release APK the reader is compiled out, so the
+file is inert whoever writes it. The host also logs a warning naming the file and the settings it
+took, because a host quietly pointed somewhere unexpected is much harder to diagnose than one that
+says where it is going.
+
+### Pointing a device at your own machine
+
+Write `salem-config.txt` — `KEY=value` lines, the same keys as the environment variables, `#` for
+comments:
+
+```
+SALEM_SERVER_URL=ws://192.168.1.155:3000
+SALEM_CLIENT_URL=http://192.168.1.155:5173
+```
+
+Push it into the app's own files directory (no root needed):
 
 ```powershell
-$env:SALEM_SERVER_URL = 'ws://192.168.1.155:3000'
+adb push salem-config.txt /sdcard/Android/data/com.ughsmashgames.salem1692/files/salem-config.txt
+```
+
+Then start the two local processes, both reachable from the phone:
+
+```powershell
+cd D:\GitHub\Salem-1692\server; $env:CORS_ORIGIN='http://192.168.1.155:5173'; & "D:\Program Files\nodejs\node.exe" src/index.js
 ```
 
 ```powershell
-$env:SALEM_CLIENT_URL = 'http://192.168.1.155:5173'
+cd D:\GitHub\Salem-1692\webclient; & "D:\Program Files\nodejs\node.exe" .\node_modules\vite\bin\vite.js --host
 ```
 
-⚠ On a phone, `localhost` is the phone. A local relay must be addressed by the PC's LAN IP, and the
-relay started with `CORS_ORIGIN` set to the client origin the phones will actually use.
+⚠ **`localhost` on a phone is the phone.** Both URLs must be the PC's LAN address, the PC and phone
+must be on the same wifi, and Windows Firewall has to allow inbound 3000 and 5173 — a silent
+firewall block looks exactly like the relay being down.
+
+⚠ **The DEPLOYED relay does not have host reservation yet.** Against production the host logs
+*"relay sent no host token — a drop will END this game"* and every reconnect mints a NEW room code,
+which is the original bug and cannot be fixed from the client side. Test reconnection against a local
+relay until `fix/host-reconnect` is deployed.
 
 ---
 

@@ -128,6 +128,22 @@ namespace Salem.Networking
         private float reconnectTimer;
         private bool reconnecting;
 
+        /// <summary>When the newest connect attempt started, for <see cref="ConnectInFlight"/>.</summary>
+        private float connectStartedAt = float.NegativeInfinity;
+
+        /// <summary>
+        /// How long a connect may be considered "still trying" before a resume is allowed to start a
+        /// new one. A ceiling rather than a flag so a connect that never completes or faults — a
+        /// captive-portal wifi that accepts the TCP connection and then says nothing — cannot wedge
+        /// reconnection shut for the rest of the session.
+        /// </summary>
+        private const float ConnectInFlightWindow = 10f;
+
+        private bool ConnectInFlight =>
+            socketClient != null
+            && !socketClient.IsConnected
+            && Time.realtimeSinceStartup - connectStartedAt < ConnectInFlightWindow;
+
         // ΓöÇΓöÇΓöÇ Unity Lifecycle ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
         private void Awake()
@@ -267,6 +283,23 @@ namespace Salem.Networking
         {
             if (socketClient != null && socketClient.IsConnected) return;
 
+            // 🔴 A CONNECT ALREADY UNDER WAY IS NOT A DEAD SOCKET. Android fires
+            // OnApplicationPause(false) and OnApplicationFocus(true) in the SAME frame at launch, and
+            // at that moment there is no socket at all — so without this both fired a reconnect, one
+            // millisecond apart, on top of the app's own opening connect. Three sockets for one
+            // launch.
+            //
+            // The stale-socket guard kept that harmless on the device (only the last one was ever
+            // listened to), but harmless is not free: a superseded socket whose handshake HAD
+            // completed would have called create_room first, and the relay RESERVES an abandoned
+            // room for 120 seconds — so a slow launch could leak a room, and its four-letter code,
+            // on every start.
+            if (ConnectInFlight)
+            {
+                Debug.Log($"[NetworkManager] {why} while a connect is already in flight — leaving it alone.");
+                return;
+            }
+
             Debug.Log($"[NetworkManager] {why} with a dead socket — reconnecting now.");
             reconnectAttempts = 0;
             reconnecting = false;
@@ -289,27 +322,32 @@ namespace Salem.Networking
                 return;
             }
 
-            socketClient = new SocketIOClient();
+            var client = new SocketIOClient();
+            socketClient = client;
+            connectStartedAt = Time.realtimeSinceStartup;
             RegisterHandlers();
 
-            socketClient.OnConnected += () =>
+            client.OnConnected += () =>
             {
+                if (IsStale(client, "connect")) return;
                 Debug.Log("[NetworkManager] Connected to server.");
                 AfterSocketConnected();
             };
 
-            socketClient.OnDisconnected += (reason) =>
+            client.OnDisconnected += (reason) =>
             {
+                if (IsStale(client, $"disconnect ({reason})")) return;
                 Debug.Log($"[NetworkManager] Disconnected: {reason}");
                 HandleDisconnect(reason);
             };
 
             try
             {
-                await socketClient.Connect(ServerUrlForConnect());
+                await client.Connect(ServerUrlForConnect());
             }
             catch (Exception e)
             {
+                if (IsStale(client, "connect failure")) return;
                 Debug.LogError($"[NetworkManager] Connection failed: {e.Message}");
                 HandleDisconnect("connection_failed");
             }
@@ -733,30 +771,65 @@ namespace Salem.Networking
             DisconnectImmediate();
 
             // Create fresh client and connect
-            socketClient = new SocketIOClient();
+            var client = new SocketIOClient();
+            socketClient = client;
+            connectStartedAt = Time.realtimeSinceStartup;
             RegisterHandlers();
 
-            socketClient.OnConnected += () =>
+            client.OnConnected += () =>
             {
+                if (IsStale(client, "reconnect")) return;
                 Debug.Log("[NetworkManager] Reconnected to server.");
                 AfterSocketConnected();
             };
 
-            socketClient.OnDisconnected += (r) =>
+            client.OnDisconnected += (r) =>
             {
+                if (IsStale(client, $"disconnect ({r})")) return;
                 Debug.Log($"[NetworkManager] Disconnected after reconnect attempt: {r}");
                 HandleDisconnect(r);
             };
 
             try
             {
-                await socketClient.Connect(ServerUrlForConnect());
+                await client.Connect(ServerUrlForConnect());
             }
             catch (Exception e)
             {
+                if (IsStale(client, "reconnect failure")) return;
                 Debug.LogError($"[NetworkManager] Reconnect failed: {e.Message}");
                 HandleDisconnect("reconnect_failed");
             }
+        }
+
+        /// <summary>
+        /// Whether a lifecycle event came from a socket we have already replaced or discarded.
+        ///
+        /// 🔴 THIS GUARD IS WHY ANDROID CAN HOST AT ALL. <see cref="DisconnectImmediate"/> starts the
+        /// old socket's close WITHOUT awaiting it (`_ = Disconnect()`) and nulls the field, but the
+        /// old client's handlers are still subscribed and capture `this`. On Android the close takes
+        /// about 700ms, so it completed AFTER the replacement socket was up — and
+        /// <c>HandleDisconnect("Normal")</c> then tore down a perfectly healthy connection.
+        ///
+        /// That loop was self-sustaining and highly visible: every reconnect created a room, so the
+        /// code on the host screen changed roughly once a second and nobody could type it in fast
+        /// enough. It never stopped, because <see cref="AfterSocketConnected"/> resets
+        /// <c>reconnectAttempts</c> on each success, so the backoff never grew past the first step.
+        ///
+        /// ⚠ It is a RACE, not an Android bug, and the desktop host has always had it — there the
+        /// close just happens to finish before the new socket exists, so the stale event lands while
+        /// <c>reconnecting</c> is still true and <see cref="HandleDisconnect"/> drops it. Only the
+        /// device's slower teardown made it reachable. So this is deliberately NOT inside
+        /// <c>#if UNITY_ANDROID</c>: the bug is in shared code and the fix belongs there.
+        /// </summary>
+        private bool IsStale(SocketIOClient client, string what)
+        {
+            if (ReferenceEquals(socketClient, client)) return false;
+
+            // Logged rather than silently swallowed: a stale event is normal during a reconnect, but
+            // a flood of them means sockets are being replaced faster than they can close.
+            Debug.Log($"[NetworkManager] Ignoring {what} from a socket already replaced.");
+            return true;
         }
 
         // ΓöÇΓöÇΓöÇ Helpers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
