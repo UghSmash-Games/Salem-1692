@@ -47,8 +47,23 @@ namespace Salem.UI.HostDisplay
         private static readonly Color PanelFill = new Color(0.08f, 0.07f, 0.06f, 0.92f);
         private static readonly Color Ember = new Color(0.71f, 0.27f, 0.18f, 1f);
 
+        /// <summary>
+        /// The board's own near-black, used to fill whatever the safe-area inset leaves bare.
+        /// Matches the lobby and board background rather than being a new colour.
+        /// </summary>
+        private static readonly Color Ink = new Color(0.07f, 0.06f, 0.05f, 1f);
+
+        /// <summary>
+        /// The keep-open banner's height in CANVAS units, so another overlay can sit clear of it
+        /// instead of hard-coding a second copy of this number.
+        /// </summary>
+        public static float BannerHeightUnits => BannerHeight;
+
         private HostLobbyPanel lobby;
         private GameObject banner;
+
+        /// <summary>True while the keep-open banner is on screen (lobby only).</summary>
+        public bool BannerShowing => banner != null && banner.activeSelf;
 
         /// <summary>
         /// A full-stretch node whose inset we own, with its offsets AS AUTHORED. Kept so the pass can
@@ -75,7 +90,35 @@ namespace Salem.UI.HostDisplay
             // of no touch input at all — exactly what the idle timer switches the screen off for.
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
 
+            PaintBehindTheInset();
             BuildBanner();
+        }
+
+        /// <summary>
+        /// Repaints the camera's clear colour, because the safe-area inset leaves part of the screen
+        /// showing it.
+        ///
+        /// 🔴 THE BAND IS UNITY'S DEFAULT CAMERA BLUE. The scene's camera still carries the stock
+        /// RGB(49,77,121), which never mattered while the UI covered every pixel. On a device with a
+        /// display cutout it stops covering every pixel: UpdateSafeArea pulls the board in from the
+        /// cutout edge, and the strip left behind renders as a bright blue band down the side of an
+        /// otherwise near-black colonial board — on the title screen, the lobby and the game.
+        ///
+        /// Fixed HERE, at runtime and on Android only, rather than by editing the camera in the
+        /// scene: the scene is shared with the PC build, and the whole point of this class is that
+        /// the Android work touches no scene or prefab. A desktop host has no cutout, so it has
+        /// nothing to fix.
+        ///
+        /// Only the colour is changed, not the clear FLAGS. The band proves the background colour is
+        /// already what gets drawn, so changing the flags would alter rendering semantics to fix
+        /// something the colour alone fixes.
+        /// </summary>
+        private void PaintBehindTheInset()
+        {
+            foreach (var cam in Camera.allCameras)
+            {
+                if (cam != null) cam.backgroundColor = Ink;
+            }
         }
 
         private void OnDestroy()

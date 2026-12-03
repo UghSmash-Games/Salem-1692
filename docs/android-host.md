@@ -454,8 +454,12 @@ WebView{... 0,117-2340,1080}            ← Android's own layout, matching the r
   and reached `AITurnSequencer` — which is also what confirms the dead `AIPlayer.GameManager` field
   is gone (that error used to fire once per AI seat, at `Instantiate`).
 
-⚠ **Not yet exercised:** the soft keyboard over the Unity view (the name field was never typed
-into), and actually playing a hand from the panel.
+✅ **Played through, owner-confirmed the same day.** The host joined its own table from the panel
+and played the game — so the panel carries real play, not just the join screen. The soft keyboard
+over the Unity view is covered by implication rather than by direct report: the Join button stays
+disabled until a display name is entered, so joining at all means text was typed into the WebView. That was the last open question
+about the approach: the reused web client behaves as a normal seat when the seat happens to be
+inside the host app.
 
 ### Two cosmetic defects found while testing
 

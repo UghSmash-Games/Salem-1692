@@ -59,7 +59,13 @@ namespace Salem.UI.HostDisplay
 
         private NetworkGameCoordinator coordinator;
         private HostLobbyPanel lobby;
+        private AndroidHostRuntime hostRuntime;
+        private RectTransform seatButtonRect;
+        private bool seatButtonRaised;
         private string roomCode = "";
+
+        /// <summary>Gap between the seat button and whatever is below it.</summary>
+        private const float SeatButtonMargin = 28f;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
@@ -104,6 +110,8 @@ namespace Salem.UI.HostDisplay
 
             if (seatButton != null) seatButton.SetActive(roomReady && !webView.IsOpen);
             if (topBar != null) topBar.SetActive(webView.IsOpen);
+
+            KeepClearOfTheKeepOpenBanner();
 
             // Android's back gesture arrives as Escape. While the panel is open it closes the panel
             // rather than falling through to the system menu — otherwise the only way out of the
@@ -156,6 +164,32 @@ namespace Salem.UI.HostDisplay
             return $"{baseUrl.TrimEnd('/')}/join?code={roomCode}";
         }
 
+        /// <summary>
+        /// Lifts the seat button above the keep-open warning while that warning is showing.
+        ///
+        /// Both want the bottom of the screen: the warning is a full-width strip along the bottom
+        /// edge, and the button sits bottom-right, so during the LOBBY — the only time the warning
+        /// is up — they share that corner and the warning's text runs under the button.
+        ///
+        /// Driven from the banner's live visibility rather than from "are we in the lobby", because
+        /// the banner has its own conditions (it also hides over the splash and the title screen)
+        /// and a second guess at them would be a second thing to keep in step. The height comes from
+        /// <see cref="AndroidHostRuntime.BannerHeightUnits"/> for the same reason — copying the
+        /// number here is how two layouts drift apart.
+        /// </summary>
+        private void KeepClearOfTheKeepOpenBanner()
+        {
+            if (seatButtonRect == null) return;
+            if (hostRuntime == null) hostRuntime = FindFirstObjectByType<AndroidHostRuntime>();
+
+            bool raise = hostRuntime != null && hostRuntime.BannerShowing;
+            if (raise == seatButtonRaised) return;   // only touch the transform on a real change
+
+            seatButtonRaised = raise;
+            float y = SeatButtonMargin + (raise ? AndroidHostRuntime.BannerHeightUnits + 12f : 0f);
+            seatButtonRect.anchoredPosition = new Vector2(-SeatButtonMargin, y);
+        }
+
         /// <summary>Canvas units → device pixels, so the reserved strip matches the drawn bar.</summary>
         private float CanvasScale() => canvas != null && canvas.scaleFactor > 0f ? canvas.scaleFactor : 1f;
 
@@ -198,14 +232,15 @@ namespace Salem.UI.HostDisplay
             seatButton.GetComponent<Image>().color = Candle;
             seatButton.GetComponent<Button>().onClick.AddListener(OpenPanel);
 
-            var rt = seatButton.GetComponent<RectTransform>();
-            // Bottom-RIGHT: the keep-open banner owns the full bottom strip during the lobby, and
-            // the board's own content sits centre and top.
-            rt.anchorMin = new Vector2(1f, 0f);
-            rt.anchorMax = new Vector2(1f, 0f);
-            rt.pivot = new Vector2(1f, 0f);
-            rt.anchoredPosition = new Vector2(-28f, 28f);
-            rt.sizeDelta = new Vector2(260f, 92f);
+            seatButtonRect = seatButton.GetComponent<RectTransform>();
+            // Bottom-RIGHT, because the board's own content sits centre and top. The keep-open
+            // banner also owns the bottom strip during the lobby, so the button is lifted clear of
+            // it while it is up — see KeepClearOfTheKeepOpenBanner.
+            seatButtonRect.anchorMin = new Vector2(1f, 0f);
+            seatButtonRect.anchorMax = new Vector2(1f, 0f);
+            seatButtonRect.pivot = new Vector2(1f, 0f);
+            seatButtonRect.anchoredPosition = new Vector2(-SeatButtonMargin, SeatButtonMargin);
+            seatButtonRect.sizeDelta = new Vector2(260f, 92f);
 
             AddLabel(seatButton.transform, "MY SEAT", Ink, 34f);
             seatButton.SetActive(false);
