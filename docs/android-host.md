@@ -85,6 +85,32 @@ re-run with the platform defines swapped:
 Copy that response file; drop its `-out:` and `-refout:` lines, drop the `UNITY_STANDALONE*` and
 `UNITY_EDITOR*` defines, add `-define:UNITY_ANDROID` and a scratch `-out:`; then run Roslyn:
 
+🔴 **`-refout:` is the one that bites, and this is not hypothetical — it cost a build on
+2026-12-02.** The response file carries **two** output paths, and the second is easy to miss:
+
+```
+-out:"Library/Bee/artifacts/<hash>.dag/Assembly-CSharp.dll"
+-refout:"Library/Bee/artifacts/<hash>.dag/Assembly-CSharp.ref.dll"
+```
+
+Redirect `-out:` but leave `-refout:`, and your scratch compile cheerfully **overwrites Unity's own
+reference assembly in its build cache** with one whose assembly identity is your scratch name. Unity
+then compiles `Assembly-CSharp-Editor` against it, records a dependency on an assembly that does not
+exist, and refuses to load the editor assembly — so the failure arrives later, somewhere else, as:
+
+```
+executeMethod class 'AndroidHostBuild' could not be found.
+...
+Assembly 'Library/ScriptAssemblies/Assembly-CSharp-Editor.dll' will not be loaded due to errors:
+Unable to resolve reference 'AndroidPlayerCheck'.
+```
+
+Nothing in that message points at the compile check, nothing appears in `git status` (it is all under
+`Library/`), and the project looks fine. **Recovery:** delete the dag's `Assembly-CSharp.ref.dll`,
+`Assembly-CSharp.dll` and both `Assembly-CSharp-Editor` DLLs plus their `Library/ScriptAssemblies/`
+copies, then recompile — Bee regenerates them. **Prevention:** strip every line matching
+`^-(out|refout|doc|pdb):`, never just `-out:`, and point each one you need at the scratch directory.
+
 ```powershell
 & "D:\Program Files\Unity\Hub\Editor\6000.0.72f1\Editor\Data\NetCoreRuntime\dotnet.exe" "D:\Program Files\Unity\Hub\Editor\6000.0.72f1\Editor\Data\DotNetSdkRoslyn\csc.dll" "@<your-copy>.rsp"
 ```
