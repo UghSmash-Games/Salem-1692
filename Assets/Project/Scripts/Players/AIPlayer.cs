@@ -31,20 +31,26 @@ namespace Salem.Players
         #region Vars
         [SerializeField] private float aiThinkDelay = 1.5f;
         [SerializeField] private Player player;
-        [SerializeField] private GameManager GameManager;
         [SerializeField] private DeckManager deckManager;
-        //private IRng Rng => GameManager != null ? GameManager.Rng : _fallbackRng;
         #endregion
 
+        // Editor-only, and that is the whole problem this class used to have: an AI seat is a PREFAB
+        // instantiated at runtime (NetworkGameCoordinator.aiPlayerPrefab), so OnValidate never runs
+        // for the instance that actually plays. Anything required at runtime must therefore be
+        // resolved in Awake as well, not here. This stays only as an Editor convenience for someone
+        // inspecting the prefab.
         void OnValidate()
         {
             if (!player) player = GetComponent<Player>();
-            if (!GameManager) GameManager = FindFirstObjectByType<GameManager>();
             if (!deckManager) deckManager = FindFirstObjectByType<DeckManager>();
         }
+
         void Awake()
         {
-            if (!GameManager) Debug.LogError("[AI Player] Missing GameManager reference for RNG.");
+            // Resolved here, not merely in OnValidate, for the reason above. Both AI prefabs predate
+            // these fields and do not serialize them at all (they are absent from the YAML, not
+            // null), so an instantiated AI starts with both unset no matter what the Inspector shows.
+            if (!player) player = GetComponent<Player>();
             if (!deckManager) deckManager = FindFirstObjectByType<DeckManager>();
         }
 
