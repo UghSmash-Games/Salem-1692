@@ -9,12 +9,17 @@
  *
  * NOT a masked secret phase: the pick's existence is public, only the card identities are private
  * (routed to this one socket, like the deck-rearrange pool).
+ *
+ * ONE TAP PICKS, deliberately unchanged. The host owns the window and resolves on expiry, so a
+ * confirm step would spend that budget on a second tap; the card faces make the target bigger and
+ * easier to hit than the old text rows, not smaller.
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { useGameStore } from '../store/gameStore';
 import { sendCardPick } from '../socket/socketClient';
 import { RoleIndicator } from '../components/RoleIndicator';
+import { CardImage } from '../components/CardImage';
 
 export function CardPickScreen() {
   const cards = useGameStore((s) => s.cardPick?.cards ?? []);
@@ -77,16 +82,21 @@ export function CardPickScreen() {
         {secondsLeft}s
       </p>
 
-      <ul className="flex flex-col gap-2" data-testid="card-pick-list">
+      {/* A WRAPPING GRID, not the hand's horizontal strip. This pool is for SCANNING, and it can
+          be long — Parris' is the whole filtered discard pile — so it wraps and the page scrolls,
+          which keeps every card reachable instead of hiding the tail off to one side. */}
+      <ul className="flex flex-wrap justify-center gap-3" data-testid="card-pick-list">
         {cards.map((label, index) => (
           <li key={index}>
             <button
               type="button"
               onClick={() => pick(index)}
-              className="flex w-full items-center gap-2 rounded-md border border-parchment/30 bg-ink/40 px-3 py-3 text-left text-parchment"
+              className="rounded-lg p-1 text-parchment"
             >
-              <span className="w-6 text-right text-xs text-parchment/50">{index + 1}</span>
-              <span className="flex-1">{label}</span>
+              <CardImage label={label} size="sm" />
+              <span className="mt-1 block max-w-[5.25rem] text-center text-[0.7rem] font-semibold leading-tight">
+                {label}
+              </span>
             </button>
           </li>
         ))}
