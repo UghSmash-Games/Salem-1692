@@ -14,12 +14,10 @@
  * these faces are hard to tell apart at thumbnail size. The accessible name of each button is
  * therefore the card's name, which is also what the colour-independence tests select on.
  *
- * Art comes from the same `cardArt` registry the mirror uses, so there is no second source of truth
- * for the images. An unknown label returns null and we render a name-only tile at the same size —
- * never a broken-image icon.
+ * Art and the no-art fallback come from the shared `CardImage`.
  */
 
-import { cardArt } from '../data/cardArt';
+import { CardImage, CARD_WIDTH } from './CardImage';
 
 interface Props {
   hand: string[];
@@ -31,33 +29,9 @@ interface Props {
   disabledCards?: string[];
 }
 
-/** 2:3, the aspect of every file in public/cards (176×264). Fixed width so a partly-visible
- *  neighbour peeks in at the edge — that peek IS the affordance that the strip scrolls. */
-const CARD_W = 'w-[8.25rem]';
-const CARD_H = 'h-[12.375rem]';
-
-/** The face, or — for a label we have no file for — an empty frame of the same size. The NAME is
- *  never drawn here: it is the caption below, so every card names itself exactly once. */
-function CardFace({ art, dimmed }: { art: string | null; dimmed?: boolean }) {
-  const frame = `${CARD_W} ${CARD_H} overflow-hidden rounded-lg shadow-md`;
-
-  if (!art) {
-    return <div className={`${frame} border-2 border-dashed border-parchment/30 bg-ink/50`} />;
-  }
-
-  return (
-    <div className={`${frame} border border-parchment/25 bg-ink/40`}>
-      <img
-        src={art}
-        /* Decorative: the name is rendered as the caption below, so alt text here would make
-           every card announce itself twice. */
-        alt=""
-        draggable={false}
-        className={`h-full w-full object-cover ${dimmed ? 'opacity-45 grayscale' : ''}`}
-      />
-    </div>
-  );
-}
+/** Fixed width so a partly-visible neighbour peeks in at the edge — that peek IS the affordance
+ *  that says the strip scrolls. */
+const CARD_W = CARD_WIDTH.md;
 
 export function HandList({
   hand,
@@ -80,7 +54,6 @@ export function HandList({
       {hand.map((card, i) => {
         const isSelected = selectable && selectedIndex === i;
         const isDisabled = selectable && disabledCards.includes(card);
-        const art = cardArt(card);
         const name = (
           <span className="mt-1 block text-center text-xs font-semibold leading-tight">
             {card}
@@ -90,7 +63,7 @@ export function HandList({
         if (!selectable) {
           return (
             <li key={i} className={`${CARD_W} shrink-0 snap-center text-parchment`}>
-              <CardFace art={art} />
+              <CardImage label={card} />
               {name}
             </li>
           );
@@ -122,7 +95,7 @@ export function HandList({
                     : 'text-parchment'
               }`}
             >
-              <CardFace art={art} dimmed={isDisabled} />
+              <CardImage label={card} dimmed={isDisabled} />
               {/* Non-colour carriers: ✓ for the chosen card, — for one that cannot be played.
                   A ring or a grey wash alone reads as "just styled" to plenty of players. */}
               <span className="mt-1 flex items-center justify-center gap-1 text-xs font-semibold leading-tight">

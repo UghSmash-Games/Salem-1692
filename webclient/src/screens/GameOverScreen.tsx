@@ -1,8 +1,13 @@
 /**
  * Game over screen — shows the winning faction and reveals all tryal cards.
+ *
+ * Every tryal in the game is public at this point (the host sends them with `game_over`), so these
+ * are drawn as faces like the player's own. Smaller and wrapped: this is a whole table's worth of
+ * cards, read as a final tally rather than chosen from.
  */
 
 import { useGameStore } from '../store/gameStore';
+import { CardImage } from '../components/CardImage';
 
 export function GameOverScreen() {
   const gameOver = useGameStore((s) => s.gameOver);
@@ -26,7 +31,7 @@ export function GameOverScreen() {
         {winnerLabel}
       </h2>
 
-      <section className="flex flex-col gap-3">
+      <section className="flex flex-col gap-4">
         <h3 className="text-sm uppercase tracking-wider text-parchment/60">
           Revealed Tryal Cards
         </h3>
@@ -37,12 +42,12 @@ export function GameOverScreen() {
             </span>
             <div className="flex flex-wrap gap-2">
               {tryals.map((card, i) => (
-                <span
-                  key={i}
-                  className="rounded border border-parchment/30 bg-ink/40 px-2 py-1 text-xs text-parchment"
-                >
-                  {card.label}
-                </span>
+                <div key={i} className="flex flex-col items-center">
+                  <CardImage label={card.label} size="sm" />
+                  <span className="mt-1 text-center text-[0.7rem] leading-tight text-parchment">
+                    {card.label}
+                  </span>
+                </div>
               ))}
             </div>
           </div>

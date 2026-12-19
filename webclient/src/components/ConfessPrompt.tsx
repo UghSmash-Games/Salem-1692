@@ -2,10 +2,14 @@
  * Confess prompt — shown to all players during the night confess window.
  * Tapping a tryal card reveals it for immunity. Anyone may confess, so this
  * prompt is genuinely identical for everyone (no masking concern here).
+ *
+ * The card choices come from the shared `TryalChoiceRow`, the same component the masked confess
+ * window uses, so the two confess surfaces stay identical.
  */
 
 import { useState } from 'react';
 import type { TryalCardView } from '../socket/types';
+import { TryalChoiceRow } from './TryalChoiceRow';
 
 interface Props {
   tryals: TryalCardView[];
@@ -24,24 +28,7 @@ export function ConfessPrompt({ tryals, onConfess }: Props) {
       <p className="text-sm text-parchment/80">
         Reveal a tryal card to confess for immunity, or wait.
       </p>
-      <ul className="flex flex-col gap-2">
-        {faceDown.map(({ card, index }) => (
-          <li key={index}>
-            <button
-              type="button"
-              onClick={() => setSelected(index)}
-              className={[
-                'w-full rounded-md border px-4 py-3 text-center transition-colors',
-                selected === index
-                  ? 'border-ember bg-ember/30 text-parchment'
-                  : 'border-parchment/40 bg-ink/40 text-parchment hover:border-ember/60',
-              ].join(' ')}
-            >
-              {card.label}
-            </button>
-          </li>
-        ))}
-      </ul>
+      <TryalChoiceRow choices={faceDown} selectedIndex={selected} onSelect={setSelected} />
       <button
         type="button"
         disabled={selected === null}
