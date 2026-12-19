@@ -20,6 +20,9 @@ import { cardArt } from '../data/cardArt';
 
 /** 2:3, the aspect of every file in public/cards (176×264). */
 const SIZES = {
+  /** Deck-rearrange rows: a RECOGNITION aid beside the card's name down a 40-row list — the
+   *  printed title on the art is far too small to read at this size, and is not meant to be. */
+  xs: 'w-[3rem] h-[4.5rem]',
   /** Tryal rows and confess choices: several on screen at once, all visible without scrolling. */
   sm: 'w-[5.25rem] h-[7.875rem]',
   /** The hand: big enough to read the card's own printed title. */
@@ -29,6 +32,7 @@ const SIZES = {
 export type CardImageSize = keyof typeof SIZES;
 
 export const CARD_WIDTH: Record<CardImageSize, string> = {
+  xs: 'w-[3rem]',
   sm: 'w-[5.25rem]',
   md: 'w-[8.25rem]',
 };

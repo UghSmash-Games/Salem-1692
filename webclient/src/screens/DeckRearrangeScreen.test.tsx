@@ -14,10 +14,20 @@ function renderWith(cards: string[], seconds = 60) {
   return render(<DeckRearrangeScreen />);
 }
 
+// Read off an explicit testid rather than `span:nth-child(2)`: that tracked the markup rather
+// than the behaviour and would have gone on "passing" while pointing at whatever span happened
+// to land in that slot.
 const rowLabels = () =>
   within(screen.getByTestId('deck-rearrange-list'))
-    .getAllByRole('listitem')
-    .map((li) => li.querySelector('span:nth-child(2)')?.textContent);
+    .getAllByTestId('deck-row-label')
+    .map((el) => el.textContent);
+
+/** The thumbnail beside each row, in order. Queried through the DOM: the art carries alt=""
+ *  because the card's name sits next to it. */
+const rowArt = () =>
+  [...screen.getByTestId('deck-rearrange-list').querySelectorAll('img')].map((img) =>
+    img.getAttribute('src'),
+  );
 
 describe('DeckRearrangeScreen', () => {
   beforeEach(() => {
@@ -28,6 +38,21 @@ describe('DeckRearrangeScreen', () => {
   it('renders the deck cards in the given top→bottom order', () => {
     renderWith(['Accusation', 'Night', 'Conspiracy']);
     expect(rowLabels()).toEqual(['Accusation', 'Night', 'Conspiracy']);
+  });
+
+  it('shows a thumbnail of each card beside its name', () => {
+    renderWith(['Accusation', 'Night', 'Conspiracy']);
+    expect(rowArt()).toEqual(['/cards/accusation.jpg', '/cards/night.jpg', '/cards/conspiracy.jpg']);
+  });
+
+  it('the thumbnails move with the rows', () => {
+    // The art is read through `order`, like the name is. If one were indexed by POSITION instead,
+    // a reordered deck would show the right names beside the wrong pictures.
+    renderWith(['Accusation', 'Night', 'Conspiracy']);
+    fireEvent.click(screen.getByLabelText('Move row 1 down'));
+
+    expect(rowLabels()).toEqual(['Night', 'Accusation', 'Conspiracy']);
+    expect(rowArt()).toEqual(['/cards/night.jpg', '/cards/accusation.jpg', '/cards/conspiracy.jpg']);
   });
 
   it('moving a row down updates the order and sends a TENTATIVE submit', () => {

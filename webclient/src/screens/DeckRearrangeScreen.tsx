@@ -2,6 +2,12 @@
  * Tituba's deck-rearrange screen — shown only to the Tituba holder (private channel).
  *
  * She sees the whole deck top→bottom and reorders it with ↑/↓ buttons (no drag lib).
+ *
+ * A LIST WITH THUMBNAILS, not the grid of faces used elsewhere. The deck runs to dozens of cards
+ * and the thing being edited is their ORDER, so rows with a position number and ↑/↓ beat anything
+ * card-shaped; the thumbnail rides alongside the name as a recognition aid — the colour of a card's
+ * border finds the blues, or Night, far faster than reading a column of words. It is deliberately
+ * too small to read the card's own printed title, which is why the name stays next to it.
  * A 60-second countdown (the card's rules window) runs; each move sends a TENTATIVE
  * order so the host always has her in-progress arrangement, and Confirm OR the countdown
  * hitting 0 sends the FINAL order. The host owns the authoritative deadline and applies
@@ -12,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useGameStore } from '../store/gameStore';
 import { sendDeckRearrange } from '../socket/socketClient';
 import { RoleIndicator } from '../components/RoleIndicator';
+import { CardImage } from '../components/CardImage';
 
 export function DeckRearrangeScreen() {
   const cards = useGameStore((s) => s.deckRearrange?.cards ?? []);
@@ -74,8 +81,14 @@ export function DeckRearrangeScreen() {
             key={pos}
             className="flex items-center gap-2 rounded-md border border-parchment/30 bg-ink/40 px-3 py-2"
           >
+            {/* The POSITION NUMBER STAYS. Unlike the card-pick grid, where the ordinal was just a
+                list position, here position IS the game fact Tituba is manipulating: 1 is the top
+                of the deck and the next card drawn. */}
             <span className="w-6 text-right text-xs text-parchment/50">{pos + 1}</span>
-            <span className="flex-1 text-parchment">{cards[cardIdx]}</span>
+            <CardImage label={cards[cardIdx]} size="xs" />
+            <span className="flex-1 text-parchment" data-testid="deck-row-label">
+              {cards[cardIdx]}
+            </span>
             <button
               type="button"
               aria-label={`Move row ${pos + 1} up`}
