@@ -123,17 +123,31 @@ function sendPrivateStates() {
     const isWitch = idx === 0;
     socket.emit('private_state', {
       playerId,
+      // p0 carries one ALREADY-REVEALED tryal so the revealed styling is visible without having
+      // to drive a whole reveal first.
       tryals: isWitch
         ? [
             { label: 'Witch', faceUp: false },
+            { label: 'Not a Witch', faceUp: true },
             { label: 'Not a Witch', faceUp: false },
           ]
         : [
             { label: 'Not a Witch', faceUp: false },
+            { label: 'Constable', faceUp: false },
             { label: 'Not a Witch', faceUp: false },
           ],
-      hand: ['Accusation', 'Alibi'],
+      // A LONG, VARIED hand on purpose: the phone draws the hand as a swipeable strip of card
+      // faces, so two cards would never show the scrolling, and one colour would never show
+      // that the faces are distinguishable. Robbery is here to pair with the `unplayableCards`
+      // in `a` (action_request) and exercise the greyed-out state.
+      hand: isWitch
+        ? ['Accusation', 'Evidence', 'Alibi', 'Piety', 'Robbery', 'Curse', 'Black Cat']
+        : ['Accusation', 'Witness', 'Asylum', 'Scapegoat', 'Arson'],
       role: isWitch ? 'witch' : 'townsperson',
+      // `isWitch` is the field RoleIndicator actually reads (a player can hold BOTH roles, so the
+      // two are independent truths). Without it the indicator called p0 a townsperson and every
+      // witch-side check done through this devtool was looking at the wrong label.
+      isWitch,
     });
   });
   console.log('[mock-host] → private_state to each player (p0 is the witch)');
@@ -159,6 +173,8 @@ function sendActionRequest() {
   socket.emit('action_request', {
     playerId: ids[0],
     actions: ['draw', 'play', 'confess'],
+    // Greys Robbery out in the hand strip (the real host computes this when <3 players are alive).
+    unplayableCards: ['Robbery'],
   });
   console.log(`[mock-host] → action_request to ${ids[0]}`);
 }
@@ -192,6 +208,52 @@ function sendGameOver() {
   console.log('[mock-host] → game_over (townspeople win)');
 }
 
+/** Masked confess window. `fake` adds William Phipps' holder-only extra button for p0. */
+function sendConfess({ fake = false } = {}) {
+  const prompts = playerIds().map((playerId, idx) => ({
+    playerId,
+    prompt: 'confess',
+    targets: [],
+    acting: true, // anyone may confess
+    ...(fake && idx === 0 ? { canFakeConfess: true } : {}),
+  }));
+  socket.emit('secret_phase_prompt', { prompts });
+  console.log(
+    `[mock-host] -> secret_phase_prompt (confess)${fake ? '; canFakeConfess for p0' : ''}`,
+  );
+}
+
+/** John Proctor / Samuel Parris take-a-card pool. Deliberately holds DUPLICATES: the tiles are
+ *  then visually identical and only the position tells them apart. */
+function sendCardPick({ reason, cards, allowDone, totalPicks = 3 }) {
+  const ids = playerIds();
+  if (ids.length === 0) return;
+  socket.emit('card_pick_request', {
+    playerId: ids[0],
+    cards,
+    pickNumber: 1,
+    totalPicks,
+    seconds: 45,
+    allowDone,
+    reason,
+  });
+  console.log(`[mock-host] -> card_pick_request (${reason}) to ${ids[0]}`);
+}
+
+/** Tituba's deck. Long enough to need scrolling, and it contains both BLACK cards — the two
+ *  she is really hunting for down the list. */
+function sendDeckRearrange() {
+  const ids = playerIds();
+  if (ids.length === 0) return;
+  const cards = [
+    'Accusation', 'Night', 'Alibi', 'Evidence', 'Asylum', 'Conspiracy',
+    'Accusation', 'Curse', 'Witness', 'Piety', 'Scapegoat', 'Arson',
+    'Stocks', 'Matchmaker', 'Accusation', 'Evidence', 'Alibi', 'Bless',
+  ];
+  socket.emit('deck_rearrange_request', { playerId: ids[0], cards, seconds: 60 });
+  console.log(`[mock-host] -> deck_rearrange_request (${cards.length} cards) to ${ids[0]}`);
+}
+
 function printHelp() {
   console.log(
     [
@@ -199,6 +261,11 @@ function printHelp() {
       '  s  game_state_update      p  private_state',
       '  v  night_vote prompt      b  black_cat (dawn) prompt',
       '  a  action_request (p0)    r  phase_resolve',
+      '  -- card surfaces (p0) --',
+      '  f  confess window          g  confess + Phipps fake button',
+      '  c  card_pick: take (Proctor/Parris, duplicates, Done)',
+      '  u  card_pick: curse (discard a blue card)',
+      '  k  deck_rearrange (Tituba, 18 cards)',
       '  e  eliminate p1           o  game_over',
       '  ── mirror (/display) ──',
       '  n  game_state phase=night (overlay on)',
@@ -224,6 +291,26 @@ rl.on('line', (line) => {
     case 'n': sendGameState('night'); break;
     case 'd': sendGameState('day'); break;
     case 'x': sendRevealSequence(); break;
+    case 'f': sendConfess(); break;
+    case 'g': sendConfess({ fake: true }); break;
+    case 'c':
+      sendCardPick({
+        reason: 'parris_discard',
+        cards: ['Accusation', 'Alibi', 'Evidence', 'Asylum', 'Accusation',
+                'Curse', 'Witness', 'Piety', 'Scapegoat', 'Arson', 'Accusation', 'Stocks'],
+        allowDone: true,
+        totalPicks: 2,
+      });
+      break;
+    case 'u':
+      sendCardPick({
+        reason: 'curse_discard',
+        cards: ['Asylum', 'Piety', 'Matchmaker', 'Black Cat'],
+        allowDone: false,
+        totalPicks: 1,
+      });
+      break;
+    case 'k': sendDeckRearrange(); break;
     case 'h': printHelp(); break;
     case 'q':
       socket.disconnect();

@@ -85,7 +85,13 @@ export function CardPickScreen() {
       {/* A WRAPPING GRID, not the hand's horizontal strip. This pool is for SCANNING, and it can
           be long — Parris' is the whole filtered discard pile — so it wraps and the page scrolls,
           which keeps every card reachable instead of hiding the tail off to one side. */}
-      <ul className="flex flex-wrap justify-center gap-3" data-testid="card-pick-list">
+      {/* Bottom padding clears the STICKY Done button when the pool overflows the screen —
+          without it the last row's names sit underneath it. Only needed when that button is
+          there (the John draft is mandatory and has none). */}
+      <ul
+        className={`flex flex-wrap justify-center gap-3 ${allowDone ? 'pb-20' : ''}`}
+        data-testid="card-pick-list"
+      >
         {cards.map((label, index) => (
           <li key={index}>
             <button
