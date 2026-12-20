@@ -18,6 +18,42 @@ _Nothing yet._
 
 ---
 
+## [1.2.0] — 2026-12-19
+
+Your phone shows the cards instead of describing them, and a host that drops off the network no
+longer ends the game. Wire `protocolVersion` is still **1**, so a 1.0.0 or 1.1.0 host still works
+against this relay and web client.
+
+### Added
+- **The cards on your phone are the actual cards.** Your hand was a list of names; it is now the
+  printed faces, swiped through sideways. The same art now appears everywhere a card does — your
+  tryal cards, the cards you choose from when taking from an eliminated player or cursing a blue
+  card, Tituba's view of the deck, and the reveal at the end of the game. A card you are holding
+  should look like the card on the table, not like a word for it.
+- **A host that loses its connection can come back.** If the host device drops off the network — the
+  screen locks, the app goes to the background, the wifi blips — the game is now held for two
+  minutes instead of ending. Phones and second-screen displays say the host is away and then carry on
+  where they left off, with the same room code. Any answer given while the host was away is asked
+  for again, so nothing silently waits on a reply that already happened.
+
+### Fixed
+- **A red error no longer appears under every AI player.** Each AI seat printed
+  "Missing GameManager reference for RNG" during a game with AI opponents. The warning was about a
+  field nothing used; the AI was unaffected, but the message looked like a fault.
+
+### Behind the scenes
+- 🔴 **The relay must be deployed for host reconnection to do anything.** The host holds the entire
+  game — tryals, hands, turn order, phase — in memory, but it is the relay that has to keep the room
+  and the seats reserved while the host is away. A host build with this change talking to an older
+  relay will still lose the game on a drop.
+- Removed three fields the compiler reported as written-but-never-read, including a leftover prompt
+  string in the phase manager — the same family as the orphans cleared in the July sweep.
+- The development mock host can now drive the card-pick, deck-rearrange and confess screens, so
+  phone UI can be checked without launching Unity. It had also never sent the witch flag, so it
+  labelled every player a townsperson.
+
+---
+
 ## [1.1.0] — 2026-11-25
 
 A front door, a voice, and opponents who no longer beat themselves. Wire `protocolVersion` is still

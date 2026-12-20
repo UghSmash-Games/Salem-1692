@@ -47,7 +47,6 @@ namespace Salem.GameFlow
         [SerializeField] private float aiDecisionDelay = 0.25f;
         [SerializeField] private bool witchesCanTargetWitches = false;
         [SerializeField] private float confessionAiChance = 0.15f;
-        [SerializeField] private string confessionPrompt = "Confess? Reveal a Tryal to protect yourself.";
 
         // Per-phase secret-phase timeouts (seconds). Backstop only — a phase normally
         // resolves the instant every connected human Confirms (Item 1). On timeout the

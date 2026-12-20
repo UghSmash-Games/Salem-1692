@@ -14,7 +14,7 @@
 
 	// Shown in the Steamworks build list. Stamped with the version so a store build maps to a git
 	// tag — the whole point of tagging v1.0.0.
-	"desc"	"Salem 1692 Playtest v1.0.0"
+	"desc"	"Salem 1692 Playtest v1.2.0"
 
 	// Build logs. Gitignored; keep them, they name the file when a depot upload fails.
 	"buildoutput"	"D:\\GitHub\\Salem-1692\\Builds\\SteamOutputPlaytest"
