@@ -14,10 +14,20 @@ function renderWith(cards: string[], pickNumber = 1, totalPicks = 3, seconds = 4
   return render(<CardPickScreen />);
 }
 
+// The pool's cards, in order, read off the buttons rather than off a particular span position —
+// the old helper dug for `span:nth-child(2)`, which silently tracked the markup instead of the
+// behaviour and would have kept "passing" while pointing at the wrong element.
 const rowLabels = () =>
   within(screen.getByTestId('card-pick-list'))
-    .getAllByRole('listitem')
-    .map((li) => li.querySelector('span:nth-child(2)')?.textContent);
+    .getAllByRole('button')
+    .map((b) => b.textContent);
+
+/** Art srcs for the pool, in order. Queried through the DOM: the faces carry alt="" because the
+ *  card's name is rendered as the caption beneath each one. */
+const rowArt = () =>
+  [...screen.getByTestId('card-pick-list').querySelectorAll('img')].map((img) =>
+    img.getAttribute('src'),
+  );
 
 describe('CardPickScreen', () => {
   beforeEach(() => {
@@ -29,6 +39,19 @@ describe('CardPickScreen', () => {
     renderWith(['Accusation', 'Alibi', 'Asylum'], 2, 3);
     expect(rowLabels()).toEqual(['Accusation', 'Alibi', 'Asylum']);
     expect(screen.getByTestId('card-pick-progress')).toHaveTextContent('Pick 2 of up to 3');
+  });
+
+  it('shows each card in the pool as its own face', () => {
+    renderWith(['Accusation', 'Alibi', 'Asylum']);
+    expect(rowArt()).toEqual(['/cards/accusation.jpg', '/cards/alibi.jpg', '/cards/asylum.jpg']);
+  });
+
+  it('still submits the right index when the pool holds two of the same card', () => {
+    // Duplicates are common in a discard pool and the tiles are then visually identical, so the
+    // index has to come from the position, not from the label.
+    renderWith(['Alibi', 'Accusation', 'Alibi']);
+    fireEvent.click(within(screen.getByTestId('card-pick-list')).getAllByRole('button')[2]);
+    expect(sendSpy).toHaveBeenCalledWith({ index: 2 });
   });
 
   it('curse_discard reason shows discard copy, not "take"', () => {

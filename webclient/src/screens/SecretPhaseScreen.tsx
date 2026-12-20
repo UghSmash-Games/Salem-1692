@@ -21,6 +21,7 @@ import { useState } from 'react';
 import { useGameStore, selectMyDisplayName } from '../store/gameStore';
 import { sendSecretPhaseSubmit } from '../socket/socketClient';
 import { PlayerTargetList } from '../components/PlayerTargetList';
+import { TryalChoiceRow } from '../components/TryalChoiceRow';
 import { WaitingForOthers } from '../components/WaitingForOthers';
 import { FellowWitchBanner } from '../components/FellowWitchBanner';
 import { AllyTallyPanel } from '../components/AllyTallyPanel';
@@ -121,26 +122,23 @@ export function SecretPhaseScreen() {
       </h2>
 
       {isConfess ? (
-        <ul className="flex flex-col gap-2" data-testid="confess-options">
-          {faceDownTryals.map(({ card, index }) => {
-            const value = String(index);
-            return (
-              <li key={index}>
-                <button
-                  type="button"
-                  onClick={() => handleTentative(value)}
-                  className={[
-                    'w-full rounded-md border px-4 py-3 text-center transition-colors',
-                    selected === value
-                      ? 'border-ember bg-ember/30 text-parchment'
-                      : 'border-parchment/40 bg-ink/40 text-parchment hover:border-ember/60',
-                  ].join(' ')}
-                >
-                  {card.label}
-                </button>
-              </li>
-            );
-          })}
+        <ul className="flex flex-col gap-3" data-testid="confess-options">
+          {/* The tryal choices are ONE list item holding a wrapping row of cards: the buttons stay
+              in the same order (tryals, then Phipps, then skip), which is the structure the
+              masking tests compare across roles. */}
+          <li>
+            <TryalChoiceRow
+              choices={faceDownTryals}
+              /* Explicitly excludes the sentinels rather than leaning on Number('skip') being
+                 NaN — that would quietly start selecting a card if a sentinel ever went numeric. */
+              selectedIndex={
+                selected === null || selected === CONFESS_SKIP || selected === CONFESS_FAKE
+                  ? null
+                  : Number(selected)
+              }
+              onSelect={(index) => handleTentative(String(index))}
+            />
+          </li>
           {prompt.canFakeConfess && (
             <li>
               <button
