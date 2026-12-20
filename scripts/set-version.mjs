@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Stamp the version in VERSION onto all three tiers.
+ * Stamp the version in VERSION.txt onto all three tiers.
  *
- *   node scripts/set-version.mjs            # apply VERSION everywhere
- *   node scripts/set-version.mjs 1.1.0      # set VERSION first, then apply
+ *   node scripts/set-version.mjs            # apply VERSION.txt everywhere
+ *   node scripts/set-version.mjs 1.1.0      # set VERSION.txt first, then apply
  *   node scripts/set-version.mjs --check    # report drift, change nothing (for CI / pre-release)
  *
  * 🔴 WHY ONE SOURCE OF TRUTH. Salem ships as three pieces that update on DIFFERENT schedules: the
@@ -22,6 +22,22 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * THE `.txt` IS LOAD-BEARING. This file used to be called plain `VERSION`, and that broke every
+ * IL2CPP build: Unity puts the project root on the C++ include path, so the NDK's libc++ headers
+ * doing `#include <version>` (the real C++20 header, pulled in by <cstddef>, <limits> and more)
+ * resolved to THIS FILE, and clang tried to parse `1.1.0` as C++ -- "error: expected unqualified-id".
+ *
+ * Windows filesystems are case-insensitive, so `VERSION` and `version` are the same file; the name
+ * alone was the whole collision. It never showed on the Mono desktop build and surfaced the moment
+ * the first Android build ran, because Android forces IL2CPP.
+ *
+ * Do not rename it back, and do not add ANY extensionless file to the repo root -- the C++ standard
+ * library owns a lot of short, extensionless names (`version`, `limits`, `string`, `array`,
+ * `memory`, `thread`...) and any of them would do the same thing.
+ */
+const VERSION_FILE = 'VERSION.txt';
 const args = process.argv.slice(2);
 const checkOnly = args.includes('--check');
 const explicit = args.find((a) => !a.startsWith('--'));
@@ -39,12 +55,12 @@ if (explicit) {
     console.error('✗ --check cannot be combined with a version argument.');
     process.exit(1);
   }
-  writeFileSync(join(root, 'VERSION'), `${explicit}\n`);
+  writeFileSync(join(root, VERSION_FILE), `${explicit}\n`);
 }
 
-const version = readFileSync(join(root, 'VERSION'), 'utf8').trim();
+const version = readFileSync(join(root, VERSION_FILE), 'utf8').trim();
 if (!SEMVER.test(version)) {
-  console.error(`✗ VERSION contains "${version}", which is not MAJOR.MINOR.PATCH.`);
+  console.error(`✗ ${VERSION_FILE} contains "${version}", which is not MAJOR.MINOR.PATCH.`);
   process.exit(1);
 }
 
@@ -115,7 +131,7 @@ if (unityFound === version) {
 // ─── Result ──────────────────────────────────────────────────
 
 if (checkOnly) {
-  console.log(drift ? `\n✗ Tiers disagree with VERSION (${version}).` : `\n✓ All tiers at ${version}.`);
+  console.log(drift ? `\n✗ Tiers disagree with ${VERSION_FILE} (${version}).` : `\n✓ All tiers at ${version}.`);
   process.exit(drift ? 1 : 0);
 }
 
