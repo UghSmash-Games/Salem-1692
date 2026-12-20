@@ -265,10 +265,14 @@ cd D:\GitHub\Salem-1692\webclient; & "D:\Program Files\nodejs\node.exe" .\node_m
 must be on the same wifi, and Windows Firewall has to allow inbound 3000 and 5173 — a silent
 firewall block looks exactly like the relay being down.
 
-⚠ **The DEPLOYED relay does not have host reservation yet.** Against production the host logs
-*"relay sent no host token — a drop will END this game"* and every reconnect mints a NEW room code,
-which is the original bug and cannot be fixed from the client side. Test reconnection against a local
-relay until `fix/host-reconnect` is deployed.
+✅ **The deployed relay HAS host reservation, as of 2026-12-20** (relay 1.2.0 on Fly). Verified
+against production: `create_room` returns a 32-character `hostToken`, and a `rejoin_host` from a
+brand-new socket reclaims the SAME room code. Reconnection can now be tested against production as
+well as a local relay, and the host should no longer log *"relay sent no host token — a drop will
+END this game"*.
+
+⚠ If that line DOES appear against production, the relay has been rolled back — it is not a client
+bug and cannot be fixed from the client side.
 
 ---
 
