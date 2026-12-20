@@ -128,6 +128,41 @@ namespace Salem.Networking
         private float reconnectTimer;
         private bool reconnecting;
 
+        /// <summary>
+        /// A connect is in flight: the socket is neither usable yet nor dead.
+        ///
+        /// 🔴 Without this there is no such state — every "is it up?" check reads a connecting
+        /// socket as a DEAD one, so anything that reacts to a dead socket fires again on top of a
+        /// connect that was already on its way. At launch that is three overlapping connects (the
+        /// coordinator's, plus the resume kicks from pause and focus), each one tearing down the
+        /// last.
+        /// </summary>
+        private bool connecting;
+
+        /// <summary>
+        /// Wall-clock deadline for the connect in flight.
+        ///
+        /// ⚠ Needed BECAUSE of <see cref="connecting"/>: now that a pending connect suppresses the
+        /// resume and reconnect paths, a <c>Connect</c> that neither completes nor throws would
+        /// park this host offline permanently and silently. The deadline turns that into an
+        /// ordinary failed attempt.
+        /// </summary>
+        private float connectDeadline;
+
+        /// <summary>
+        /// Something has asked for a connection and has not asked to stop.
+        ///
+        /// 🔴 Distinct from "do we have a socket" on purpose: <see cref="DisconnectImmediate"/>
+        /// nulls the client, so a dropped host and a host that has never connected look identical.
+        /// The resume path has to tell them apart — reconnecting the first is the whole point;
+        /// "reconnecting" the second starts a connection before anything asked for one, which is
+        /// exactly what the focus event does on the first frame of a Windows build.
+        /// </summary>
+        private bool wantConnection;
+
+        /// <summary>How long a connect may take before it counts as failed.</summary>
+        private const float ConnectTimeoutSeconds = 10f;
+
         // ΓöÇΓöÇΓöÇ Unity Lifecycle ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
         private void Awake()
@@ -170,6 +205,17 @@ namespace Salem.Networking
                 }
             }
 
+            // A connect that never finishes and never throws. See `connectDeadline`.
+            if (connecting && Time.unscaledTime > connectDeadline)
+            {
+                Debug.LogWarning($"[NetworkManager] Connect did not complete within " +
+                                 $"{ConnectTimeoutSeconds:F0}s — treating it as a failure.");
+                DisconnectImmediate();
+                connecting = false;
+                HandleDisconnect("connect_timeout");
+                return;
+            }
+
             if (socketClient == null) return;
 
             // Dispatch queued WebSocket messages on the main thread
@@ -193,11 +239,15 @@ namespace Salem.Networking
                 Instance = null;
             }
 
+            // Stop wanting one, or a focus event arriving during teardown would open a socket on
+            // the way out.
+            wantConnection = false;
             DisconnectImmediate();
         }
 
         private void OnApplicationQuit()
         {
+            wantConnection = false;
             DisconnectImmediate();
         }
 
@@ -265,6 +315,15 @@ namespace Salem.Networking
 
         private void ResumeConnection(string why)
         {
+            // Nothing has asked for a socket yet. 🔴 Windows delivers OnApplicationFocus(true) on
+            // the FIRST FRAME of a build, before the coordinator has connected — without this the
+            // app "resumes" a connection that was never started, racing the real one.
+            if (!wantConnection) return;
+
+            // One is already on its way. A connecting socket reports IsConnected == false, so the
+            // check below cannot tell it from a dead one.
+            if (connecting) return;
+
             if (socketClient != null && socketClient.IsConnected) return;
 
             Debug.Log($"[NetworkManager] {why} with a dead socket — reconnecting now.");
@@ -281,38 +340,86 @@ namespace Salem.Networking
         /// <summary>
         /// Connect to the server. Call this before CreateRoom or any other server interaction.
         /// </summary>
-        public async void ConnectToServer()
+        public void ConnectToServer()
         {
+            wantConnection = true;
+
+            if (connecting)
+            {
+                Debug.Log("[NetworkManager] Already connecting.");
+                return;
+            }
+
             if (socketClient != null && socketClient.IsConnected)
             {
                 Debug.LogWarning("[NetworkManager] Already connected.");
                 return;
             }
 
-            socketClient = new SocketIOClient();
+            OpenSocket();
+        }
+
+        /// <summary>
+        /// Build a socket, wire it, and connect it. The ONE place a connection is opened, shared by
+        /// the first connect and every reconnect — they used to be two near-identical copies, and
+        /// the copies are what let the first connect and a reconnect behave differently.
+        /// </summary>
+        private async void OpenSocket()
+        {
+            connecting = true;
+            connectDeadline = Time.unscaledTime + ConnectTimeoutSeconds;
+
+            // Replace whatever came before. Safe now that a torn-down client's events are ignored.
+            DisconnectImmediate();
+
+            var client = new SocketIOClient();
+            socketClient = client;
             RegisterHandlers();
-
-            socketClient.OnConnected += () =>
-            {
-                Debug.Log("[NetworkManager] Connected to server.");
-                AfterSocketConnected();
-            };
-
-            socketClient.OnDisconnected += (reason) =>
-            {
-                Debug.Log($"[NetworkManager] Disconnected: {reason}");
-                HandleDisconnect(reason);
-            };
+            WireSocket(client);
 
             try
             {
-                await socketClient.Connect(ServerUrlForConnect());
+                await client.Connect(ServerUrlForConnect());
             }
             catch (Exception e)
             {
                 Debug.LogError($"[NetworkManager] Connection failed: {e.Message}");
+                if (client != socketClient) return;   // already replaced; not our failure to report
+                connecting = false;
                 HandleDisconnect("connection_failed");
             }
+        }
+
+        /// <summary>
+        /// Attach the connect/disconnect handling to one specific client.
+        ///
+        /// 🔴 THE INSTANCE CHECK IS THE WHOLE POINT, and its absence was a self-sustaining room-code
+        /// loop. Opening a socket tears the previous one down, and that teardown raises
+        /// <c>OnDisconnected</c> on the OLD client — which, handled blindly, reads as the network
+        /// dropping and schedules yet another reconnect. The replacement connects fine, the orphaned
+        /// close re-arms the loop, and because a reconnect with no host token asks for a NEW room,
+        /// the code on the television changed roughly once a second, forever.
+        ///
+        /// Comparing the captured client against the live field means a socket we replaced ON
+        /// PURPOSE can never be mistaken for one the network took away.
+        /// </summary>
+        private void WireSocket(SocketIOClient client)
+        {
+            client.OnConnected += () =>
+            {
+                if (client != socketClient) return;
+                connecting = false;
+                Debug.Log("[NetworkManager] Connected to server.");
+                AfterSocketConnected();
+            };
+
+            client.OnDisconnected += (reason) =>
+            {
+                if (client != socketClient) return;
+                connecting = false;
+                Debug.Log($"[NetworkManager] Disconnected: {reason}");
+                HandleDisconnect(reason);
+            };
         }
 
         // ─── Pending prompt replay (reconnection) ─────────────────
@@ -724,39 +831,16 @@ namespace Salem.Networking
             Debug.Log($"[NetworkManager] Will attempt reconnect #{reconnectAttempts} in {delay:F1}s");
         }
 
-        private async void AttemptReconnect()
+        private void AttemptReconnect()
         {
             reconnecting = false;
+
+            // Never stack a second attempt on a connect that has not resolved. The timer, the
+            // resume kicks and a failure can all land in the same breath.
+            if (connecting) return;
+
             Debug.Log($"[NetworkManager] Reconnect attempt #{reconnectAttempts}...");
-
-            // Tear down old client
-            DisconnectImmediate();
-
-            // Create fresh client and connect
-            socketClient = new SocketIOClient();
-            RegisterHandlers();
-
-            socketClient.OnConnected += () =>
-            {
-                Debug.Log("[NetworkManager] Reconnected to server.");
-                AfterSocketConnected();
-            };
-
-            socketClient.OnDisconnected += (r) =>
-            {
-                Debug.Log($"[NetworkManager] Disconnected after reconnect attempt: {r}");
-                HandleDisconnect(r);
-            };
-
-            try
-            {
-                await socketClient.Connect(ServerUrlForConnect());
-            }
-            catch (Exception e)
-            {
-                Debug.LogError($"[NetworkManager] Reconnect failed: {e.Message}");
-                HandleDisconnect("reconnect_failed");
-            }
+            OpenSocket();
         }
 
         // ΓöÇΓöÇΓöÇ Helpers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
@@ -770,18 +854,23 @@ namespace Salem.Networking
 
         private void DisconnectImmediate()
         {
-            if (socketClient == null) return;
+            var client = socketClient;
+            if (client == null) return;
+
+            // 🔴 Cleared BEFORE the close, not after. The instance check in WireSocket is what makes
+            // a deliberate teardown distinguishable from a dropped network, and it compares against
+            // this field — so if Disconnect() raises OnDisconnected synchronously, the field must
+            // already have stopped pointing at the client being closed.
+            socketClient = null;
 
             try
             {
-                _ = socketClient.Disconnect();
+                _ = client.Disconnect();
             }
             catch (Exception e)
             {
                 Debug.LogWarning($"[NetworkManager] Error during disconnect: {e.Message}");
             }
-
-            socketClient = null;
         }
     }
 }

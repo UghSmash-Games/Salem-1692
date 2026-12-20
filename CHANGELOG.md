@@ -40,6 +40,11 @@ against this relay and web client.
   for again, so nothing silently waits on a reply that already happened.
 
 ### Fixed
+- **The room code stays put.** On a fresh start the code on the host screen could change about once
+  a second, so nobody could finish typing it in. The host was opening several connections at once
+  and then mistaking its own tidying-up for the network dropping, which started the whole thing
+  again — and each new connection asked the relay for a new room. It now opens one connection,
+  keeps it, and a code you can read is a code you can join.
 - **A red error no longer appears under every AI player.** Each AI seat printed
   "Missing GameManager reference for RNG" during a game with AI opponents. The warning was about a
   field nothing used; the AI was unaffected, but the message looked like a fault.
