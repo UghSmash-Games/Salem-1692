@@ -18,7 +18,7 @@ _Nothing yet._
 
 ---
 
-## [1.2.0] — 2026-12-19
+## [1.2.0] — 2026-12-20
 
 Your phone shows the cards instead of describing them, and a host that drops off the network no
 longer ends the game. Wire `protocolVersion` is still **1**, so a 1.0.0 or 1.1.0 host still works
