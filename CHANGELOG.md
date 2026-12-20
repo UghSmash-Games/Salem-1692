@@ -25,6 +25,9 @@ longer ends the game. Wire `protocolVersion` is still **1**, so a 1.0.0 or 1.1.0
 against this relay and web client.
 
 ### Added
+- **A proper title screen.** The game now opens on the Salem crescent logo over painted wooden
+  plaques for START, INSTRUCTIONS and QUIT, each lighting up as you move over it, instead of the
+  typeset words and flat rectangles that stood in for them.
 - **The cards on your phone are the actual cards.** Your hand was a list of names; it is now the
   printed faces, swiped through sideways. The same art now appears everywhere a card does — your
   tryal cards, the cards you choose from when taking from an eliminated player or cursing a blue
