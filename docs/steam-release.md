@@ -21,10 +21,13 @@ tag it came from.
 |---|---|---|---|---|
 | 1.0.0 | 2026-11-07 | ✅ uploaded & released | ✅ uploaded & released | `v1.0.0` |
 | 1.1.0 | 2026-11-25 | ✅ uploaded & released | ✅ uploaded & released | `v1.1.0` |
-| 1.2.0 | — | ⛔ app ended | — | `v1.2.0` |
+| 1.2.0 | 2026-12-20 | ⛔ app ended | ⬆ uploaded, BuildID 27556991 — **not yet set live** | `v1.2.0` |
 
 The Playtest column stays because those two releases genuinely went to both apps; a release log that
 quietly rewrites what happened is worth nothing.
+
+⬆ means the depot is uploaded but the build has NOT been published — `setlive ""` is empty on
+purpose, so nothing reaches a library until someone clicks Publish in Steamworks.
 
 ---
 
