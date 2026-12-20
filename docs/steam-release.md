@@ -1,21 +1,30 @@
 # Steam release
 
-Uploading a build to the **main** app and the **Playtest** app with SteamPipe.
+Uploading a build to the **main** app with SteamPipe.
 
-The scripts live in `steam/` and are committed, so an upload is a repeatable command rather than a
+The script lives in `steam/` and is committed, so an upload is a repeatable command rather than a
 remembered sequence of clicks.
+
+⛔ **The Playtest app is ENDED (2026-12-20).** Releases go straight to the main app now. See
+*The Playtest app, and what replaced it* below before reviving it — the IDs and the reasoning are
+kept there, and `steam/app_build_playtest.vdf` is in git history (removed in this commit), not
+lost.
 
 ---
 
 ## Release log
 
-What actually shipped, and when. Steamworks shows builds per app; this shows a version across both,
-next to the tag it came from.
+What actually shipped, and when. Steamworks shows builds per app; this shows a version next to the
+tag it came from.
 
 | Version | Date | Playtest (5526150) | Main (5409770) | Tag |
 |---|---|---|---|---|
 | 1.0.0 | 2026-11-07 | ✅ uploaded & released | ✅ uploaded & released | `v1.0.0` |
 | 1.1.0 | 2026-11-25 | ✅ uploaded & released | ✅ uploaded & released | `v1.1.0` |
+| 1.2.0 | — | ⛔ app ended | — | `v1.2.0` |
+
+The Playtest column stays because those two releases genuinely went to both apps; a release log that
+quietly rewrites what happened is worth nothing.
 
 ---
 
@@ -26,11 +35,6 @@ next to the tag it came from.
 | File | App | Depot |
 |---|---|---|
 | `steam/app_build_main.vdf` | **5409770** (main) | 5409771 |
-| `steam/app_build_playtest.vdf` | **5526150** (Playtest) | 5526151 |
-
-🔴 **The Playtest is a separate app**, created by Steam when you enable Playtest on the store page —
-it has its own App ID and its own depot. Putting the main App ID in the playtest script would ship a
-playtest build to everyone who owns the game.
 
 **2. steamcmd** — already present, inside the Steamworks SDK:
 
@@ -59,9 +63,6 @@ executable path):
 
 ```powershell
 & "D:\steamworks_sdk_165\sdk\tools\ContentBuilder\builder\steamcmd.exe" +login ughsmash_games `
-    +run_app_build "D:\GitHub\Salem-1692\steam\app_build_playtest.vdf" +quit
-
-& "D:\steamworks_sdk_165\sdk\tools\ContentBuilder\builder\steamcmd.exe" +login ughsmash_games `
     +run_app_build "D:\GitHub\Salem-1692\steam\app_build_main.vdf" +quit
 ```
 
@@ -69,14 +70,11 @@ executable path):
 
 ```bat
 "D:\steamworks_sdk_165\sdk\tools\ContentBuilder\builder\steamcmd.exe" +login ughsmash_games ^
-    +run_app_build "D:\GitHub\Salem-1692\steam\app_build_playtest.vdf" +quit
+    +run_app_build "D:\GitHub\Salem-1692\steam\app_build_main.vdf" +quit
 ```
 
 ⚠️ `set SC=...` and `%SC%` are **cmd syntax** and silently do nothing in PowerShell — the variable
 is never set and `%SC%` is passed through as a literal. Hence the full paths above.
-
-Both point at the **same** content root — `D:\Test Builds` — because the playtest and the main
-game are the same binary, just different Steam apps.
 
 ⚠️ **The content root is OUTSIDE the repo.** `D:\Test Builds` is whatever was last built
 there, so a git checkout alone does not reproduce a store build. Check the version stamp in the
@@ -116,11 +114,30 @@ when someone zips a build by hand instead.
 
 - **Launch option** — executable `Salem 1692.exe`, OS Windows. Without one, Steam installs the depot
   and has nothing to run.
-- **Playtest** — enable it on the main app's store page; Steam creates the Playtest app and its
-  depot. Access is granted per-user from the Playtest tab.
+- **Playtest** — ended; see below. Nothing to configure.
 - The game needs **no Steamworks SDK integration**: no achievements, no overlay hooks, no Steam
   networking. It is a standalone binary that happens to be distributed through Steam, and the host
   reaches the relay over plain HTTPS/WSS.
+
+---
+
+## The Playtest app, and what replaced it
+
+**Ended 2026-12-20.** Steam Playtest app **5526150** (depot 5526151), created from the main app's
+store page, carried 1.0.0 and 1.1.0 and is no longer used. Releases go to the main app, 5409770.
+
+The IDs are recorded here rather than deleted because a Playtest app is not re-creatable with the
+same identity — re-enabling Playtest on the store page makes one, and whether it comes back as this
+App ID is Steam's business, not ours. `steam/app_build_playtest.vdf` is one `git show` away if it
+is ever wanted; it was removed from the working tree so nobody can run it by habit and quietly push
+a build to an app nobody is watching.
+
+🔴 **What this costs, so the decision is honest.** The Playtest was the only place a build could be
+put in front of real players before it reached everyone who owns the game — most importantly for a
+`protocolVersion` bump, which breaks every installed host on purpose. A **beta branch on the main
+app** is the replacement (see *Version discipline*). It is a genuine substitute, but it is opt-in
+from the Steam client rather than a separate app, so nobody lands on it by accident and nobody lands
+on it at all unless they are told to.
 
 ---
 
@@ -140,8 +157,13 @@ report that says "v1.0.1" should lead to exactly one commit.
 
 🔴 **A host build is the one tier players control the update of.** If a release bumps
 `protocolVersion` (see protocol.md), every older host build stops being able to host — intentionally.
-Ship those releases to the Playtest branch first and confirm the refusal message reads sensibly
-before promoting to main.
+
+⚠️ **The Playtest app used to be where that got proved before it reached anyone, and it is gone.**
+Use a **beta branch on the main app** instead: upload, set the build live on a named branch rather
+than `default`, opt in from the Steam client's Betas tab, and confirm the refusal message reads
+sensibly before promoting to `default`. A protocol bump shipped straight to `default` is the one
+release that cannot be taken back quietly — every host build already installed stops working the
+moment the relay and web client move.
 
 ---
 
@@ -150,10 +172,9 @@ before promoting to main.
 - [ ] `node scripts/set-version.mjs <version>` — all three tiers agree
 - [ ] Tests green: server `npx jest --runInBand`, webclient vitest single-thread
 - [ ] Unity build into `D:\Test Builds`, launched once and verified
-- [ ] `desc` updated in both VDFs
+- [ ] `desc` updated in `steam/app_build_main.vdf`
 - [ ] `CHANGELOG.md` entry written — it is the source for the Steamworks patch notes, so
       write it there and paste, rather than typing notes into Steam and losing them
-- [ ] Upload to **Playtest** first, set live, play one game
-- [ ] Upload to **main**, set live
+- [ ] Upload to **main**, set live — and for a `protocolVersion` bump, to a beta branch first
 - [ ] Relay deployed if it changed (`fly deploy … --ha=false`), between sessions
 - [ ] `git tag` pushed
