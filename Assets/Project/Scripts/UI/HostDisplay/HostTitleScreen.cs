@@ -78,9 +78,82 @@ namespace Salem.UI.HostDisplay
 
         private static readonly Color Dim = new(Parchment.r, Parchment.g, Parchment.b, 0.72f);
 
+        // ─── Painted art ──────────────────────────────────────────
+        //
+        // Loaded from Resources, NOT serialized fields, because this screen bootstraps itself into
+        // whatever scene is running and has no inspector to wire — the same reason HostSplashScreen
+        // loads its video that way. Every one of these is OPTIONAL: if the art is missing from the
+        // build the screen falls back to the drawn-in-code look it had before, because a front door
+        // with no START button is the one failure this class must never have.
+
+        /// <summary>Path under a Resources folder, without the file extension.</summary>
+        private const string LogoResource = "Title/salem_logo_cream_2048";
+
+        private const string PlaqueResourcePrefix = "Title/button_";
+
+        // Rect sizes on the locked 1920x1080 host canvas, measured off title_screen_mockup.png.
+        // The logo PNG is 2048x1009 and the plaques are 1100x320; both rects keep that aspect, so
+        // Preserve Aspect never has to rescue them.
+        private const float LogoWidth = 900f;
+        private const float LogoHeight = 444f;
+        private const float LogoCentreY = -261f;
+
+        /// <summary>
+        /// The FULL plaque PNG, padding included — 50px of side and 40px of top/bottom transparency
+        /// carrying the drop shadow and the hover glow. The visible plaque inside it is ~502x120.
+        /// </summary>
+        private const float PlaqueWidth = 552f;
+        private const float PlaqueHeight = 161f;
+
+        /// <summary>
+        /// Centre-to-centre spacing of the three plaques, from the mockup.
+        ///
+        /// ⚠ Deliberately LESS than <see cref="PlaqueHeight"/>, so the rects overlap by ~24px. That
+        /// band is transparent padding on both, and uGUI gives it to the lower button (last sibling
+        /// wins), which is why the plaques can sit this close without a click landing nowhere.
+        /// </summary>
+        private const float PlaquePitch = 137f;
+        private const float FirstPlaqueY = -674f;
+
+        // The code-drawn fallback, unchanged from before the art existed.
         private const float ButtonWidth = 360f;
         private const float ButtonHeight = 96f;
         private const float ButtonGap = 28f;
+
+        /// <summary>
+        /// One button's three sprites. <see cref="Exists"/> is false when the art is missing, which
+        /// is what every caller branches on.
+        /// </summary>
+        private readonly struct Plaque
+        {
+            public readonly Sprite Normal;
+            public readonly Sprite Hover;
+            public readonly Sprite Pressed;
+
+            public Plaque(Sprite normal, Sprite hover, Sprite pressed)
+            {
+                Normal = normal;
+                Hover = hover;
+                Pressed = pressed;
+            }
+
+            /// <summary>
+            /// All three or none. A plaque that had a normal state but no pressed state would look
+            /// like a button that stops responding to the mouse, which is worse than the flat
+            /// fallback.
+            /// </summary>
+            public bool Exists => Normal != null && Hover != null && Pressed != null;
+        }
+
+        private static Plaque LoadPlaque(string key) => new(
+            Resources.Load<Sprite>($"{PlaqueResourcePrefix}{key}_normal"),
+            Resources.Load<Sprite>($"{PlaqueResourcePrefix}{key}_hover"),
+            Resources.Load<Sprite>($"{PlaqueResourcePrefix}{key}_pressed"));
+
+        private Plaque startPlaque, instructionsPlaque, quitPlaque, blankWarm, blankAmber;
+
+        /// <summary>Horizontal centre-to-centre spacing for the two footer buttons.</summary>
+        private float FooterSpan => (startPlaque.Exists ? PlaqueWidth : ButtonWidth) + ButtonGap;
 
         private GameObject root;
         private GameObject titlePage;
@@ -209,6 +282,20 @@ namespace Salem.UI.HostDisplay
             // behind it and must not show through.
             root.AddComponent<Image>().color = Ground;
 
+            startPlaque = LoadPlaque("start");
+            instructionsPlaque = LoadPlaque("instructions");
+            quitPlaque = LoadPlaque("quit");
+            blankWarm = LoadPlaque("blank_start");
+            blankAmber = LoadPlaque("blank_instructions");
+
+            if (!startPlaque.Exists)
+            {
+                // Not fatal, and not silent — the same posture as a missing splash video. The screen
+                // still works; it just looks like the pre-art build.
+                Debug.LogWarning($"[HostTitleScreen] No button sprites under Resources/{PlaqueResourcePrefix}* " +
+                                 "— falling back to the drawn-in-code buttons.");
+            }
+
             BuildTitlePage();
             BuildInstructionsPage();
         }
@@ -217,31 +304,52 @@ namespace Salem.UI.HostDisplay
         {
             titlePage = NewRect("TitlePage", root.transform, Vector2.zero, Vector2.one, Vector2.zero);
 
-            var title = NewText("Title", titlePage.transform, 190, FontStyles.Bold, Parchment,
-                                new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -300), new Vector2(-200, 220));
-            title.text = "SALEM 1692";
-            title.characterSpacing = 14f;
+            var logo = Resources.Load<Sprite>(LogoResource);
+            if (logo != null)
+            {
+                var logoGo = NewRect("Logo", titlePage.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                                     new Vector2(LogoWidth, LogoHeight), new Vector2(0, LogoCentreY));
+                var logoImage = logoGo.AddComponent<Image>();
+                logoImage.sprite = logo;
+                logoImage.preserveAspect = true;
+                // Nothing to click up here, and a full-width graphic that swallows clicks is a
+                // classic way to make the top of a screen feel dead.
+                logoImage.raycastTarget = false;
+            }
+            else
+            {
+                Debug.LogWarning($"[HostTitleScreen] No logo at Resources/{LogoResource} — using text.");
+                var title = NewText("Title", titlePage.transform, 190, FontStyles.Bold, Parchment,
+                                    new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -300), new Vector2(-200, 220));
+                title.text = "SALEM 1692";
+                title.characterSpacing = 14f;
+            }
 
             var tagline = NewText("Tagline", titlePage.transform, 40, FontStyles.Italic, Dim,
-                                  new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -470), new Vector2(-400, 70));
+                                  new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -527), new Vector2(-400, 70));
             tagline.text = "Someone at this table is a witch.";
 
-            // Vertical stack, centred low so the title has the upper half to itself.
-            var specs = new (string label, Color colour, UnityAction action)[]
+            // Vertical stack, centred low so the logo has the upper half to itself.
+            var specs = new (string label, Color colour, Plaque plaque, UnityAction action)[]
             {
-                ("START", Ember, Begin),
-                ("INSTRUCTIONS", Amber, ShowInstructions),
-                ("QUIT", Crimson, AppLifecycle.Quit),
+                ("START", Ember, startPlaque, Begin),
+                ("INSTRUCTIONS", Amber, instructionsPlaque, ShowInstructions),
+                ("QUIT", Crimson, quitPlaque, AppLifecycle.Quit),
             };
 
-            float top = -660f;
+            bool painted = startPlaque.Exists;
+            float top = painted ? FirstPlaqueY : -660f;
+            float pitch = painted ? PlaquePitch : ButtonHeight + ButtonGap;
+
             for (int i = 0; i < specs.Length; i++)
             {
                 var (button, label) = NewButton($"Title{specs[i].label}", titlePage.transform,
                                                 new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
-                                                new Vector2(0, top - i * (ButtonHeight + ButtonGap)));
-                label.text = specs[i].label;
-                button.image.color = specs[i].colour;
+                                                new Vector2(0, top - i * pitch),
+                                                specs[i].plaque, specs[i].colour);
+                // The painted plaques have their words baked in; a TMP label on top would print
+                // every one of them twice.
+                label.text = specs[i].plaque.Exists ? "" : specs[i].label;
                 button.onClick.AddListener(specs[i].action);
                 if (i == 0) firstTitleButton = button;
             }
@@ -311,11 +419,14 @@ namespace Salem.UI.HostDisplay
             // Footer.
             bool haveManual = !string.IsNullOrWhiteSpace(ManualUrl);
 
+            // These two use the BLANK plaques with a TMP label on top — the painted set only has
+            // the three title words baked in, and a footer in a different visual language would
+            // read as a different screen.
             var (back, backLabel) = NewButton("Back", instructionsPage.transform,
                                               new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-                                              new Vector2(haveManual ? -(ButtonWidth + ButtonGap) / 2f : 0f, 90f));
+                                              new Vector2(haveManual ? -FooterSpan / 2f : 0f, 90f),
+                                              blankWarm, Ember);
             backLabel.text = "BACK";
-            back.image.color = Ember;
             back.onClick.AddListener(ShowTitle);
             backButton = back;
 
@@ -323,9 +434,9 @@ namespace Salem.UI.HostDisplay
             {
                 var (manual, manualLabel) = NewButton("Manual", instructionsPage.transform,
                                                       new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-                                                      new Vector2((ButtonWidth + ButtonGap) / 2f, 90f));
+                                                      new Vector2(FooterSpan / 2f, 90f),
+                                                      blankAmber, Amber);
                 manualLabel.text = "FULL MANUAL";
-                manual.image.color = Amber;
                 manual.onClick.AddListener(() => Application.OpenURL(ManualUrl));
             }
 
@@ -422,13 +533,47 @@ namespace Salem.UI.HostDisplay
             return text;
         }
 
+        /// <summary>
+        /// A button, painted from <paramref name="plaque"/> when that art is present and drawn as a
+        /// flat coloured rect in <paramref name="fallbackColour"/> when it is not.
+        ///
+        /// The label is returned either way, so a caller that needs words on a blank plaque sets it
+        /// and a caller whose art already has them baked in leaves it empty.
+        /// </summary>
         private static (Button, TMP_Text) NewButton(string name, Transform parent, Vector2 anchorMin,
-                                                    Vector2 anchorMax, Vector2 position)
+                                                    Vector2 anchorMax, Vector2 position,
+                                                    Plaque plaque = default, Color fallbackColour = default)
         {
-            var go = NewRect(name, parent, anchorMin, anchorMax, new Vector2(ButtonWidth, ButtonHeight), position);
+            bool painted = plaque.Exists;
+            var size = painted ? new Vector2(PlaqueWidth, PlaqueHeight) : new Vector2(ButtonWidth, ButtonHeight);
+
+            var go = NewRect(name, parent, anchorMin, anchorMax, size, position);
             var image = go.AddComponent<Image>();
             var button = go.AddComponent<Button>();
             button.targetGraphic = image;
+
+            if (painted)
+            {
+                image.sprite = plaque.Normal;
+                image.preserveAspect = true;
+                // White, so the sprite shows its own colours. Tinting painted art is how a careful
+                // palette turns to mud.
+                image.color = Color.white;
+
+                button.transition = Selectable.Transition.SpriteSwap;
+                button.spriteState = new SpriteState
+                {
+                    highlightedSprite = plaque.Hover,
+                    pressedSprite = plaque.Pressed,
+                    // Selected == hover on purpose: this screen is driven from a TV, where the
+                    // keyboard-selected button is the only cursor anyone has.
+                    selectedSprite = plaque.Hover,
+                };
+            }
+            else
+            {
+                image.color = fallbackColour;
+            }
 
             var label = NewText("Label", go.transform, 34, FontStyles.Bold, new Color(0.06f, 0.05f, 0.04f),
                                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);

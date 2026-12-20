@@ -50,8 +50,8 @@ they match.
 ## Stamping a version
 
 ```bash
-node scripts/set-version.mjs 1.1.0     # set VERSION and apply it everywhere
-node scripts/set-version.mjs           # re-apply the current VERSION
+node scripts/set-version.mjs 1.1.0     # set VERSION.txt and apply it everywhere
+node scripts/set-version.mjs           # re-apply the current VERSION.txt
 node scripts/set-version.mjs --check   # report drift, change nothing
 ```
 

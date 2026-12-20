@@ -33,7 +33,12 @@ namespace Salem.UI.HostDisplay
     public class HostVersionStamp : MonoBehaviour
     {
         /// <summary>Set false to keep the stamp off a public-facing build.</summary>
-        private const bool ShowOnHostScreen = true;
+        /// <remarks>
+        /// `static readonly`, not `const`, ON PURPOSE: as a compile-time constant the guard below
+        /// is unreachable and the compiler warns (CS0162). This is a switch meant to be flipped,
+        /// so it should not read as dead code — and the two forms are identical at runtime.
+        /// </remarks>
+        private static readonly bool ShowOnHostScreen = true;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()

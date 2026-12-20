@@ -49,7 +49,6 @@ namespace Salem.GameFlow
         [SerializeField] private bool pauseOnGameEnd = true;
 
 
-        private bool isGameActive;
         private bool gameAlreadyEnded = false;
         #endregion
 
@@ -67,7 +66,6 @@ namespace Salem.GameFlow
             {
                 PopulatePlayers();
             }
-            isGameActive = true;
         }
 
         void Start()
