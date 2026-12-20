@@ -132,12 +132,11 @@ App ID is Steam's business, not ours. `steam/app_build_playtest.vdf` is one `git
 is ever wanted; it was removed from the working tree so nobody can run it by habit and quietly push
 a build to an app nobody is watching.
 
-🔴 **What this costs, so the decision is honest.** The Playtest was the only place a build could be
-put in front of real players before it reached everyone who owns the game — most importantly for a
-`protocolVersion` bump, which breaks every installed host on purpose. A **beta branch on the main
-app** is the replacement (see *Version discipline*). It is a genuine substitute, but it is opt-in
-from the Steam client rather than a separate app, so nobody lands on it by accident and nobody lands
-on it at all unless they are told to.
+🔴 **What this costs, so the decision is honest. There is NO pre-release channel now.** The
+Playtest was the only place a build could be put in front of real players before it reached everyone
+who owns the game. Every upload now goes to the people who own the game, and the only thing between
+a bad build and their libraries is the manual Publish click in Steamworks. Verify the build locally
+before uploading — see *Version discipline* for the case that cannot be taken back.
 
 ---
 
@@ -158,12 +157,11 @@ report that says "v1.0.1" should lead to exactly one commit.
 🔴 **A host build is the one tier players control the update of.** If a release bumps
 `protocolVersion` (see protocol.md), every older host build stops being able to host — intentionally.
 
-⚠️ **The Playtest app used to be where that got proved before it reached anyone, and it is gone.**
-Use a **beta branch on the main app** instead: upload, set the build live on a named branch rather
-than `default`, opt in from the Steam client's Betas tab, and confirm the refusal message reads
-sensibly before promoting to `default`. A protocol bump shipped straight to `default` is the one
-release that cannot be taken back quietly — every host build already installed stops working the
-moment the relay and web client move.
+⚠️ **With the Playtest ended, such a release reaches everyone at once and cannot be taken back
+quietly** — every host build already installed stops working the moment the relay and web client
+move. So a protocol bump is the one release to hold: deploy the relay and the web client first,
+confirm the refusal message reads sensibly against a deliberately old host locally, and only then
+upload and publish.
 
 ---
 
@@ -175,6 +173,6 @@ moment the relay and web client move.
 - [ ] `desc` updated in `steam/app_build_main.vdf`
 - [ ] `CHANGELOG.md` entry written — it is the source for the Steamworks patch notes, so
       write it there and paste, rather than typing notes into Steam and losing them
-- [ ] Upload to **main**, set live — and for a `protocolVersion` bump, to a beta branch first
+- [ ] Upload to **main**, set live
 - [ ] Relay deployed if it changed (`fly deploy … --ha=false`), between sessions
 - [ ] `git tag` pushed
